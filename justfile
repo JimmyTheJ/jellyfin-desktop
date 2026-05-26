@@ -2,8 +2,6 @@ import 'dev/linux/linux.just'
 import 'dev/macos/macos.just'
 import 'dev/windows/windows.just'
 
-set windows-shell := ["cmd.exe", "/c"]
-
 # List recipes
 list:
     @just --list --unsorted
