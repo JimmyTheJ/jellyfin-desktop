@@ -30,6 +30,7 @@ pub fn run(args: &BuildArgs) -> Result<()> {
         cmd.arg("--no-default-features");
     }
     cmd.env("CARGO_TARGET_DIR", &target_dir);
+    apply_windows_bindgen_env(&mut cmd);
     if let Some(dir) = &args.external_mpv {
         cmd.env("EXTERNAL_MPV_DIR", dir);
         cmd.env_remove("JFN_MPV_INCLUDE_DIR");
@@ -179,3 +180,35 @@ fn run_install_name_tool(args: &[&std::ffi::OsStr]) -> Result<()> {
 fn run_install_name_tool(_args: &[&std::ffi::OsStr]) -> Result<()> {
     Ok(())
 }
+
+/// bindgen (jfn-mpv build.rs) needs libclang at compile time. Mirrors
+/// `dev/windows/build.ps1` so `cargo xtask build` works outside that script.
+#[cfg(windows)]
+fn apply_windows_bindgen_env(cmd: &mut Command) {
+    if std::env::var_os("LIBCLANG_PATH").is_some() {
+        return;
+    }
+    let (msys_bin, triple) = if cfg!(target_arch = "aarch64") {
+        (r"C:\msys64\clangarm64\bin", "aarch64-pc-windows-msvc")
+    } else {
+        (r"C:\msys64\clang64\bin", "x86_64-pc-windows-msvc")
+    };
+    let libclang = std::path::Path::new(msys_bin).join("libclang.dll");
+    if !libclang.is_file() {
+        eprintln!(
+            "warning: {libclang} not found; install MSYS2 mingw-w64-clang-*-llvm \
+             or set LIBCLANG_PATH before building"
+        );
+        return;
+    }
+    cmd.env("LIBCLANG_PATH", msys_bin);
+    if std::env::var_os("BINDGEN_EXTRA_CLANG_ARGS").is_none() {
+        cmd.env("BINDGEN_EXTRA_CLANG_ARGS", format!("--target={triple}"));
+    }
+    if let Ok(path) = std::env::var("PATH") {
+        cmd.env("PATH", format!("{path};{msys_bin}"));
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_windows_bindgen_env(_cmd: &mut Command) {}
