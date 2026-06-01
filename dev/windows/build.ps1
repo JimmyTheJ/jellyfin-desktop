@@ -74,7 +74,13 @@ $XtaskArgs = @("xtask", "build")
 $MpvInstallDir = Join-Path $RepoRoot "third_party\mpv-install"
 $MpvDir = Join-Path $RepoRoot "third_party\mpv"
 if (Test-Path (Join-Path $MpvInstallDir "lib\mpv.lib")) {
-    $XtaskArgs += "--external-mpv=$MpvInstallDir"
+  $XtaskArgs += "--external-mpv=$MpvInstallDir"
+  $AvcodecHeader = Join-Path $MpvInstallDir "include\libavcodec\avcodec.h"
+  if (-not (Test-Path $AvcodecHeader)) {
+    Write-Host "mpv-install is missing ffmpeg headers (libavcodec)." -ForegroundColor Red
+    Write-Host "Rebuild libmpv: pwsh dev/windows/build_mpv_source.ps1 -Force" -ForegroundColor Yellow
+    exit 1
+  }
 } elseif (Test-Path (Join-Path $MpvDir "lib\mpv.lib")) {
     $XtaskArgs += "--external-mpv=$MpvDir"
 }

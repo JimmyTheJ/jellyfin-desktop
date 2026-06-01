@@ -102,10 +102,25 @@ fn generate_avcodec_bindings() {
             let libdir = root.join("lib");
             println!("cargo:rustc-link-search=native={}", libdir.display());
             println!("cargo:rustc-link-lib=avcodec");
+        } else if cfg!(windows) {
+            panic!(
+                "EXTERNAL_MPV_DIR={dir} is missing include/libavcodec/avcodec.h\n\
+                 Rebuild libmpv so ffmpeg headers are staged next to mpv:\n\
+                   pwsh dev/windows/build_mpv_source.ps1 -Force\n\
+                 MSYS2 pkg-config mingw headers cannot be used with the MSVC \
+                 target (bindgen needs the layout from build_mpv_source.ps1)."
+            );
         }
     }
 
     if include_dirs.is_empty() {
+        if cfg!(windows) {
+            panic!(
+                "libavcodec headers are required on Windows (MSVC).\n\
+                 Rebuild libmpv: pwsh dev/windows/build_mpv_source.ps1 -Force\n\
+                 Or set EXTERNAL_AVCODEC_DIR to a prefix with include/libavcodec/."
+            );
+        }
         let lib = pkg_config::Config::new()
             .probe("libavcodec")
             .expect("libavcodec via pkg-config");
@@ -146,6 +161,9 @@ fn generate_avcodec_bindings() {
 
     for dir in &include_dirs {
         builder = builder.clang_arg(format!("-I{}", dir.display()));
+    }
+    for arg in bindgen_extra_clang_args() {
+        builder = builder.clang_arg(arg);
     }
 
     let bindings = builder
@@ -196,6 +214,15 @@ fn resolve_paths() -> (Vec<PathBuf>, bool) {
     }
 
     (includes, linked)
+}
+
+/// Split `BINDGEN_EXTRA_CLANG_ARGS` the same way bindgen does (e.g.
+/// `--target=x86_64-pc-windows-msvc` for MSVC + MSYS2 libclang).
+fn bindgen_extra_clang_args() -> Vec<String> {
+    let Ok(extra) = env::var("BINDGEN_EXTRA_CLANG_ARGS") else {
+        return Vec::new();
+    };
+    extra.split_whitespace().map(str::to_string).collect()
 }
 
 fn locate_header(include_dirs: &[PathBuf]) -> PathBuf {
