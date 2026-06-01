@@ -295,6 +295,12 @@ resolve_deps() {
 }
 
 resolve_deps libmpv-2.dll `"`$OUT_DIR/libmpv-2.dll`"
+# avcodec is linked by libmpv at runtime; walk its DLL deps too (e.g.
+# libx265-NN.dll) — starting from libmpv alone misses codec libraries.
+for av in `"`$OUT_DIR`"/avcodec-*.dll; do
+    [ -f `"`$av`" ] || continue
+    resolve_deps `"`$(basename `"`$av`")`" `"`$av`"
+done
 "@
 
 $DepScriptPath = Join-Path $MesonBuildDir "resolve_deps.sh"
