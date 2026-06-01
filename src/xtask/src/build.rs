@@ -196,8 +196,9 @@ fn apply_windows_bindgen_env(cmd: &mut Command) {
     let libclang = std::path::Path::new(msys_bin).join("libclang.dll");
     if !libclang.is_file() {
         eprintln!(
-            "warning: {libclang} not found; install MSYS2 mingw-w64-clang-*-llvm \
-             or set LIBCLANG_PATH before building"
+            "warning: {} not found; install MSYS2 mingw-w64-clang-*-llvm \
+             or set LIBCLANG_PATH before building",
+            libclang.display()
         );
         return;
     }
