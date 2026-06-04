@@ -114,5 +114,11 @@ fn main() {
         // pairs with a `main`-style entrypoint via mainCRTStartup.
         println!("cargo:rustc-link-arg-bins=/SUBSYSTEM:WINDOWS");
         println!("cargo:rustc-link-arg-bins=/ENTRY:mainCRTStartup");
+
+        // jfn-windows uses raw extern for clipboard (user32) and
+        // ShellExecuteW (shell32); the windows crate features above
+        // do not pull these in for the binary link step.
+        println!("cargo:rustc-link-lib=user32");
+        println!("cargo:rustc-link-lib=shell32");
     }
 }
