@@ -24,9 +24,9 @@ use jfn_color::jfn_cef_parse_color;
 use jfn_color::theme::{jfn_theme_color_on_color, jfn_theme_color_set_video_mode};
 use jfn_mpv::api::{
     jfn_mpv_audio_add, jfn_mpv_load_file, jfn_mpv_pause, jfn_mpv_play, jfn_mpv_seek_absolute,
-    jfn_mpv_set_aspect_mode, jfn_mpv_set_audio_delay, jfn_mpv_set_audio_track, jfn_mpv_set_muted,
-    jfn_mpv_set_speed, jfn_mpv_set_subtitle_delay, jfn_mpv_set_subtitle_track, jfn_mpv_set_volume,
-    jfn_mpv_stop, jfn_mpv_sub_add,
+    jfn_mpv_set_aspect_mode, jfn_mpv_set_audio_delay, jfn_mpv_set_audio_filters,
+    jfn_mpv_set_audio_track, jfn_mpv_set_muted, jfn_mpv_set_speed, jfn_mpv_set_subtitle_delay,
+    jfn_mpv_set_subtitle_track, jfn_mpv_set_volume, jfn_mpv_stop, jfn_mpv_sub_add,
 };
 use jfn_mpv::boot::jfn_mpv_handle_get;
 use jfn_playback::ingest_driver::jfn_playback_fullscreen;
@@ -49,6 +49,10 @@ struct MediaMetadata {
     track_number: i32,
     duration_us: i64,
     media_type: u8,
+    /// Server-measured loudness gain in dB (EBU R128 → −18 LUFS reference),
+    /// when the library's loudness scan has run for this item. `None` means
+    /// no measurement is available and the real-time preset is used instead.
+    normalization_gain: Option<f64>,
 }
 
 struct WebState {
@@ -162,7 +166,37 @@ fn parse_metadata_json(json: &str) -> MediaMetadata {
         "Movie" | "Episode" | "Video" | "MusicVideo" => MT_VIDEO,
         _ => MT_UNKNOWN,
     };
+    out.normalization_gain = d
+        .get("NormalizationGain")
+        .and_then(|g| g.as_f64().or_else(|| g.as_i64().map(|n| n as f64)));
     out
+}
+
+/// Apply (or clear) the audio normalization filter chain for the item about
+/// to load. The `audioNormalization` setting holds the real-time mpv filter
+/// preset (empty = off). When the server has measured this item's loudness we
+/// instead apply a precise, artifact-free static `volume=NdB` gain; otherwise
+/// the chosen preset is used. Must be called before `loadfile` so the filter
+/// is in place when the new stream opens.
+fn apply_audio_normalization(gain_db: Option<f64>) {
+    let preset = jfn_config::audio_normalization();
+    if preset.is_empty() {
+        // Normalization off — clear any filter left over from a previous file.
+        jfn_mpv_set_audio_filters("");
+        return;
+    }
+    match gain_db {
+        Some(g) => {
+            let af = format!("volume={g:.3}dB");
+            jfn_logging::log(
+                jfn_logging::CATEGORY_CEF,
+                jfn_logging::LEVEL_INFO,
+                &format!("playerLoad: applying static gain {g:.3} dB from server LUFS data"),
+            );
+            jfn_mpv_set_audio_filters(&af);
+        }
+        None => jfn_mpv_set_audio_filters(&preset),
+    }
 }
 
 fn media_type_to_pb(t: u8) -> PbMediaType {
@@ -242,6 +276,10 @@ fn handle_player_load(args: &ListValue) {
         jfn_theme_color_set_video_mode(meta.media_type == MT_VIDEO);
         post_metadata(&meta);
     }
+
+    // Apply audio normalization (static server gain or real-time preset)
+    // before loadfile so it takes effect on the incoming stream.
+    apply_audio_normalization(meta.normalization_gain);
 
     let Some(url_c) = js_cstr_or_warn("playerLoad url", &url) else {
         return;

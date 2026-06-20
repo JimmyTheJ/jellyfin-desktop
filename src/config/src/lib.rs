@@ -50,6 +50,7 @@ struct SettingsData {
     hwdec: String,
     audio_passthrough: String,
     audio_channels: String,
+    audio_normalization: String,
     log_level: String,
     device_name: String,
     window: JfnWindowGeometry,
@@ -68,6 +69,7 @@ impl Default for SettingsData {
             hwdec: String::new(),
             audio_passthrough: String::new(),
             audio_channels: String::new(),
+            audio_normalization: String::new(),
             log_level: String::new(),
             device_name: String::new(),
             window: JfnWindowGeometry::default(),
@@ -97,6 +99,9 @@ impl SettingsData {
         }
         if let Some(s) = v.get("audioChannels").and_then(Value::as_str) {
             self.audio_channels = s.into();
+        }
+        if let Some(s) = v.get("audioNormalization").and_then(Value::as_str) {
+            self.audio_normalization = s.into();
         }
         if let Some(s) = v.get("logLevel").and_then(Value::as_str) {
             self.log_level = s.into();
@@ -199,6 +204,12 @@ impl SettingsData {
                 Value::String(self.audio_channels.clone()),
             );
         }
+        if !self.audio_normalization.is_empty() {
+            o.insert(
+                "audioNormalization".into(),
+                Value::String(self.audio_normalization.clone()),
+            );
+        }
         if self.disable_gpu_compositing {
             o.insert("disableGpuCompositing".into(), Value::Bool(true));
         }
@@ -244,6 +255,12 @@ impl SettingsData {
             o.insert(
                 "audioChannels".into(),
                 Value::String(self.audio_channels.clone()),
+            );
+        }
+        if !self.audio_normalization.is_empty() {
+            o.insert(
+                "audioNormalization".into(),
+                Value::String(self.audio_normalization.clone()),
             );
         }
         if self.disable_gpu_compositing {
@@ -476,6 +493,11 @@ string_accessors!(server_url, set_server_url, server_url);
 string_accessors!(hwdec, set_hwdec, hwdec);
 string_accessors!(audio_passthrough, set_audio_passthrough, audio_passthrough);
 string_accessors!(audio_channels, set_audio_channels, audio_channels);
+string_accessors!(
+    audio_normalization,
+    set_audio_normalization,
+    audio_normalization
+);
 string_accessors!(log_level, set_log_level, log_level);
 
 pub fn device_name() -> String {

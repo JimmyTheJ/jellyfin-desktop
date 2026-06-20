@@ -96,7 +96,8 @@
             audio: {
                 audioPassthrough: _savedSettings.audioPassthrough || '',
                 audioExclusive: _savedSettings.audioExclusive || false,
-                audioChannels: _savedSettings.audioChannels || ''
+                audioChannels: _savedSettings.audioChannels || '',
+                audioNormalization: _savedSettings.audioNormalization || ''
             },
             transcode: {
                 forceTranscoding: !!_savedSettings.forceTranscoding
@@ -121,6 +122,12 @@
                     { value: 'stereo', title: 'Stereo' },
                     { value: '5.1', title: '5.1 Surround' },
                     { value: '7.1', title: '7.1 Surround' }
+                ]},
+                { key: 'audioNormalization', displayName: 'Audio Normalization', help: 'Normalize loudness so quiet scenes stay audible and loud scenes don\'t peak. When the server has analyzed a file\'s loudness, a precise artifact-free static gain is applied automatically. Otherwise falls back to real-time normalization. Requires audio decoding — disables bitstream passthrough. Applies on the next played item.', options: [
+                    { value: '', title: 'Off' },
+                    { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=20:linear=true]', title: 'Light (Loudness Leveling)' },
+                    { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=11,acompressor=threshold=0.125:ratio=4:attack=300:release=1500:makeup=2]', title: 'TV & Movies (Dynamic Range Compression)' },
+                    { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=11,acompressor=threshold=0.063:ratio=8:attack=200:release=1000:makeup=3.16]', title: 'Night Mode (Maximum Compression)' }
                 ]}
             ],
             transcode: [
