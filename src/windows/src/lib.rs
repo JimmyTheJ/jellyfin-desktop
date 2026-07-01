@@ -18,8 +18,8 @@ pub use compositor::{
     jfn_win_begin_transition_locked, jfn_win_cleanup_compositor, jfn_win_init_compositor,
     jfn_win_update_surface_size, jfn_win_wndproc_begin_transition_locked,
     jfn_win_wndproc_end_transition_locked, win_alloc_surface, win_end_transition, win_free_surface,
-    win_restack, win_set_expected_size, win_surface_present, win_surface_present_software,
-    win_surface_resize, win_surface_set_visible,
+    win_restack, win_set_expected_size, win_set_mini_player_hole, win_surface_present,
+    win_surface_present_software, win_surface_resize, win_surface_set_visible,
 };
 pub use input::{
     jfn_input_windows_resize_to_parent, jfn_input_windows_run_input_thread,
@@ -463,6 +463,10 @@ impl Platform for WindowsPlatform {
         let (mut w, mut h, mut x, mut y) = (g.w, g.h, g.x, g.y);
         win_clamp_window_geometry(&mut w, &mut h, &mut x, &mut y);
         WindowGeometry { w, h, x, y }
+    }
+
+    fn set_mini_player_hole(&self, x: c_int, y: c_int, w: c_int, h: c_int) {
+        win_set_mini_player_hole(x, y, w, h);
     }
 
     fn pump(&self) {

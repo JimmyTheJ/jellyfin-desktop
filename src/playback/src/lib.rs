@@ -14,6 +14,7 @@ pub mod idle_inhibit_sink;
 mod ingest;
 pub mod ingest_driver;
 pub mod lifecycle;
+pub mod pip;
 pub mod shutdown;
 pub mod sink_core;
 mod state_machine;

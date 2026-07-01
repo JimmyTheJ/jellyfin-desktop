@@ -11,14 +11,15 @@
 use parking_lot::Mutex;
 use std::ffi::{c_int, c_void};
 
-use windows::Win32::Foundation::{HANDLE, HWND};
+use windows::Win32::Foundation::{HANDLE, HWND, RECT};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_SHADER_RESOURCE, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
-    D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11CreateDevice,
-    ID3D11Device, ID3D11Device1, ID3D11DeviceContext, ID3D11Texture2D,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_RENDER_TARGET_VIEW_DESC,
+    D3D11_RTV_DIMENSION_TEXTURE2D, D3D11_SDK_VERSION, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT, D3D11CreateDevice, ID3D11Device, ID3D11Device1, ID3D11DeviceContext,
+    ID3D11DeviceContext1, ID3D11RenderTargetView, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
@@ -83,6 +84,7 @@ impl Surface {
 struct CompositorDevices {
     d3d_device: ID3D11Device1,
     d3d_context: ID3D11DeviceContext,
+    d3d_context1: Option<ID3D11DeviceContext1>,
     dxgi_factory: IDXGIFactory2,
     dcomp_device: IDCompositionDevice,
     // Held only to keep the composition target (and its bound root) alive for
@@ -110,6 +112,16 @@ struct State {
     mpv_ph: i32,
     pending_lw: i32,
     pending_lh: i32,
+    /// Alpha=0 hole in the main CEF surface (physical pixels; w=0 inactive).
+    mini_hole: MiniHole,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct MiniHole {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
 }
 
 unsafe impl Send for State {}
@@ -122,6 +134,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     mpv_ph: 0,
     pending_lw: 0,
     pending_lh: 0,
+    mini_hole: MiniHole::default(),
 });
 
 /// Whether the main surface is currently gated. Takes the STATE lock, so
@@ -174,6 +187,7 @@ fn init_devices(hwnd: HWND) -> windows_core::Result<CompositorDevices> {
         let base_device = base_device.ok_or(windows_core::Error::from_thread())?;
         let context = context.ok_or(windows_core::Error::from_thread())?;
         let d3d_device: ID3D11Device1 = base_device.cast()?;
+        let d3d_context1 = context.cast::<ID3D11DeviceContext1>().ok();
 
         // DXGI factory via the device's adapter.
         let dxgi_device: IDXGIDevice = d3d_device.cast()?;
@@ -190,6 +204,7 @@ fn init_devices(hwnd: HWND) -> windows_core::Result<CompositorDevices> {
         Ok(CompositorDevices {
             d3d_device,
             d3d_context: context,
+            d3d_context1,
             dxgi_factory,
             dcomp_device,
             dcomp_target,
@@ -330,15 +345,66 @@ fn ensure_swap_chain(
     }
 }
 
-fn present_to_swap_chain(devices: &CompositorDevices, sc: &IDXGISwapChain1, src: &ID3D11Texture2D) {
+fn present_to_swap_chain(
+    devices: &CompositorDevices,
+    sc: &IDXGISwapChain1,
+    src: &ID3D11Texture2D,
+    frame_w: i32,
+    frame_h: i32,
+    mini_hole: MiniHole,
+) {
     unsafe {
         match sc.GetBuffer::<ID3D11Texture2D>(0) {
             Ok(bb) => {
                 devices.d3d_context.CopyResource(&bb, src);
+                punch_mini_player_hole(devices, &bb, frame_w, frame_h, mini_hole);
                 let _ = sc.Present(0, DXGI_PRESENT(0));
                 let _ = devices.dcomp_device.Commit();
             }
             Err(e) => tracing::error!(target: "platform", "GetBuffer failed: {e:?}"),
+        }
+    }
+}
+
+fn punch_mini_player_hole(
+    devices: &CompositorDevices,
+    back_buffer: &ID3D11Texture2D,
+    frame_w: i32,
+    frame_h: i32,
+    hole: MiniHole,
+) {
+    if hole.w <= 0 {
+        return;
+    }
+    let Some(ctx1) = devices.d3d_context1.as_ref() else {
+        return;
+    };
+    unsafe {
+        let mut rtv_desc = D3D11_RENDER_TARGET_VIEW_DESC {
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
+            Anonymous: windows::Win32::Graphics::Direct3D11::D3D11_RENDER_TARGET_VIEW_DESC_0 {
+                Texture2D: windows::Win32::Graphics::Direct3D11::D3D11_TEX2D_RTV { MipSlice: 0 },
+            },
+        };
+        let rtv = match devices
+            .d3d_device
+            .CreateRenderTargetView(back_buffer, Some(&rtv_desc))
+        {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!(target: "platform", "CreateRenderTargetView (mini-hole) failed: {e:?}");
+                return;
+            }
+        };
+        let rect = RECT {
+            left: hole.x.max(0),
+            top: hole.y.max(0),
+            right: hole.x.saturating_add(hole.w).min(frame_w),
+            bottom: hole.y.saturating_add(hole.h).min(frame_h),
+        };
+        if rect.right > rect.left && rect.bottom > rect.top {
+            let _ = ctx1.ClearView(&rtv, &[0.0, 0.0, 0.0, 0.0], Some(&[rect]), 1);
         }
     }
 }
@@ -560,7 +626,12 @@ pub fn win_surface_present(s: *mut c_void, raw_info: *const c_void) -> bool {
         Some(sc) => sc.clone(),
         None => return false,
     };
-    present_to_swap_chain(devices, &sc, &src);
+    let mini_hole = if is_main {
+        st.mini_hole
+    } else {
+        MiniHole::default()
+    };
+    present_to_swap_chain(devices, &sc, &src, w, h, mini_hole);
     true
 }
 
@@ -830,7 +901,7 @@ pub fn win_popup_present(s: *mut c_void, raw_info: *const c_void, _lw: c_int, _l
         Some(sc) => sc.clone(),
         None => return,
     };
-    present_to_swap_chain(devices, &sc, &src);
+    present_to_swap_chain(devices, &sc, &src, w, h, MiniHole::default());
 }
 
 pub fn win_popup_present_software(
@@ -905,5 +976,11 @@ pub fn win_popup_present_software(
         Some(sc) => sc.clone(),
         None => return,
     };
-    present_to_swap_chain(devices, &sc, &src);
+    present_to_swap_chain(devices, &sc, &src, pw, ph, MiniHole::default());
+}
+
+/// Store the PiP ClearView hole rect (physical pixels). Applied on the next
+/// main-surface present.
+pub fn win_set_mini_player_hole(x: i32, y: i32, w: i32, h: i32) {
+    STATE.lock().mini_hole = MiniHole { x, y, w, h };
 }

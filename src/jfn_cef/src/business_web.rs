@@ -19,7 +19,7 @@ use std::sync::Arc;
 use crate::browsers::{jfn_browsers_active, jfn_browsers_set_active};
 use crate::business_common::{apply_setting_value, js_cstr_or_warn, reject_double_init};
 use crate::client::{Inner, JfnCefLayer, jfn_cef_layer_inner, jfn_cef_layer_set_name};
-use crate::ipc::{BrowserMessage, list_int, list_string};
+use crate::ipc::{BrowserMessage, list_double, list_int, list_string};
 use jfn_color::jfn_cef_parse_color;
 use jfn_color::theme::{jfn_theme_color_on_color, jfn_theme_color_set_video_mode};
 use jfn_mpv::api::{
@@ -286,6 +286,8 @@ fn handle_message(message: BrowserMessage) -> bool {
         "playerLoad" => with_args(args, handle_player_load),
         "playerStop" => {
             jfn_mpv_stop();
+            jfn_playback::pip::jfn_pip_reset();
+            jfn_platform_abi::get().set_mini_player_hole(0, 0, 0, 0);
             true
         }
         "playerPause" => {
@@ -359,6 +361,22 @@ fn handle_message(message: BrowserMessage) -> bool {
             } else if !st.was_fullscreen_before_osd {
                 jfn_platform_abi::get().set_fullscreen(false);
             }
+        }),
+        "setVideoRect" => with_args(args, |a| {
+            let x = list_int(a, 0);
+            let y = list_int(a, 1);
+            let w = list_int(a, 2);
+            let h = list_int(a, 3);
+            let video_ar = if a.size() >= 5 {
+                list_double(a, 4)
+            } else {
+                0.0
+            };
+            let pw = jfn_playback::ingest_driver::jfn_playback_window_pw();
+            let ph = jfn_playback::ingest_driver::jfn_playback_window_ph();
+            let scale = jfn_playback::ingest_driver::jfn_playback_display_scale();
+            let hole = jfn_playback::pip::jfn_pip_set_rect(x, y, w, h, video_ar, pw, ph, scale);
+            jfn_platform_abi::get().set_mini_player_hole(hole.x, hole.y, hole.w, hole.h);
         }),
         "toggleFullscreen" => {
             jfn_platform_abi::get().toggle_fullscreen();

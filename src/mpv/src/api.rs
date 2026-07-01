@@ -516,6 +516,20 @@ pub unsafe fn jfn_mpv_set_aspect_mode(mode: *const c_char) {
 }
 
 // =============================================================================
+// PiP video positioning
+// =============================================================================
+
+pub fn jfn_mpv_set_video_zoom(zoom: f64) {
+    unsafe { set_double(c"video-zoom", zoom) };
+}
+pub fn jfn_mpv_set_video_align_x(v: f64) {
+    unsafe { set_double(c"video-align-x", v) };
+}
+pub fn jfn_mpv_set_video_align_y(v: f64) {
+    unsafe { set_double(c"video-align-y", v) };
+}
+
+// =============================================================================
 // Window / display
 // =============================================================================
 

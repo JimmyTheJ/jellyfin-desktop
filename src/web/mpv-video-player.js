@@ -40,6 +40,7 @@
             this.useFullSubtitleUrls = true;
             this.isLocalPlayer = true;
             this.isFetching = false;
+            this._isMiniPlayer = false;
 
             window._mpvVideoPlayerInstance = this;
 
@@ -243,6 +244,9 @@
         }
 
         removeMediaDialog() {
+            if (this._isMiniPlayer) {
+                window._nativeExitMiniPlayer();
+            }
             window.api.player.stop();
             if (window.jmpNative) window.jmpNative.playerOsdActive(false);
             window.api.player.setVideoRectangle(-1, 0, 0, 0);
@@ -312,7 +316,7 @@
         }
         canPlayItem(item) { return this.canPlayMediaType(item.MediaType); }
         supportsPlayMethod() { return true; }
-        static getSupportedFeatures() { return ['PlaybackRate', 'SetAspectRatio']; }
+        static getSupportedFeatures() { return ['PlaybackRate', 'SetAspectRatio', 'PictureInPicture']; }
         supports(feature) { return mpvVideoPlayer.getSupportedFeatures().includes(feature); }
         isFullscreen() { return window._isFullscreen === true; }
         toggleFullscreen() {
@@ -325,14 +329,28 @@
         }
 
         canSetAudioStreamIndex() { return !this._forceServerReload; }
-        setPictureInPictureEnabled() {}
-        isPictureInPictureEnabled() { return false; }
+        setPictureInPictureEnabled(enabled) {
+            if (enabled !== this._isMiniPlayer) this.togglePictureInPicture();
+        }
+        isPictureInPictureEnabled() { return this._isMiniPlayer; }
         isAirPlayEnabled() { return false; }
         setAirPlayEnabled() {}
         setBrightness() {}
         getBrightness() { return 100; }
 
-        togglePictureInPicture() {}
+        togglePictureInPicture() {
+            this._isMiniPlayer = !this._isMiniPlayer;
+            if (this._isMiniPlayer) {
+                window._nativeEnterMiniPlayer();
+                if (this.appRouter && typeof this.appRouter.home === 'function') {
+                    this.appRouter.home();
+                } else {
+                    window.history.back();
+                }
+            } else {
+                window._nativeExitMiniPlayer();
+            }
+        }
         toggleAirPlay() {}
         getStats() { return Promise.resolve({ categories: [] }); }
         getSupportedAspectRatios() {

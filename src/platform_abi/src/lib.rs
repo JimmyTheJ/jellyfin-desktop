@@ -406,6 +406,10 @@ pub trait Platform: Send + Sync {
         }
     }
 
+    /// Punch an alpha=0 hole in the main CEF surface so mpv video shows
+    /// through. `(x, y, w, h)` in physical pixels; `w == 0` clears.
+    fn set_mini_player_hole(&self, _x: c_int, _y: c_int, _w: c_int, _h: c_int) {}
+
     /// Seed the window owner with the restored boot geometry. Backends that
     /// own their toplevel (Wayland) size it here; mpv-backed backends rely on
     /// mpv's `--geometry` instead and keep the no-op default.

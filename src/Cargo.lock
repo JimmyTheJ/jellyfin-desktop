@@ -2427,6 +2427,7 @@ name = "jfn-playback"
 version = "3.0.0-dev"
 dependencies = [
  "jfn-mpv",
+ "jfn-platform-abi",
  "jfn-wake-event",
  "parking_lot",
  "serde_json",

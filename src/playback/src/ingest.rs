@@ -32,6 +32,7 @@ pub mod observe_id {
     pub const PAUSED_FOR_CACHE: u64 = 13;
     pub const CORE_IDLE: u64 = 14;
     pub const VIDEO_FRAME_INFO: u64 = 15;
+    pub const VIDEO_PARAMS: u64 = 16;
 }
 
 const MAX_BUFFERED_RANGES: usize = 8;
@@ -63,6 +64,8 @@ pub(crate) enum IngestOut {
     /// `mpv::display-hidpi-scale` changed. Forwarded to the
     /// browser-side `setScale` handler.
     DisplayScaleChanged(f64),
+    /// `video-params` changed; carries display aspect ratio (dw/dh).
+    VideoAspectChanged(f64),
     /// Terminal: libmpv has shut down. Caller breaks out of the event
     /// loop and triggers the rest of the app's teardown.
     Shutdown,
@@ -228,6 +231,7 @@ fn digest_property<C: IngestCtx>(
             value,
             PropertyValue::None
         )))],
+        VIDEO_PARAMS => digest_video_params(value),
         WINDOW_MAX => {
             if let Some(f) = as_flag(value) {
                 state.window_maximized.store(f, Ordering::Relaxed);
@@ -262,6 +266,19 @@ fn digest_property<C: IngestCtx>(
         }
         CACHE_STATE => digest_cache_state(value),
         _ => Vec::new(),
+    }
+}
+
+fn digest_video_params(value: &PropertyValue) -> Vec<IngestOut> {
+    let PropertyValue::Node(node) = value else {
+        return Vec::new();
+    };
+    let dw = node.get("dw").and_then(|v| v.as_int()).unwrap_or(0);
+    let dh = node.get("dh").and_then(|v| v.as_int()).unwrap_or(0);
+    if dw > 0 && dh > 0 {
+        vec![IngestOut::VideoAspectChanged(dw as f64 / dh as f64)]
+    } else {
+        Vec::new()
     }
 }
 

@@ -49,6 +49,15 @@ pub(crate) fn list_int(args: &ListValue, idx: usize) -> i32 {
     }
 }
 
+pub(crate) fn list_double(args: &ListValue, idx: usize) -> f64 {
+    let t = args.get_type(idx);
+    if t.as_ref() == &sys::cef_value_type_t::VTYPE_INT {
+        args.int(idx) as f64
+    } else {
+        args.double(idx)
+    }
+}
+
 pub(crate) fn send_to_renderer<F: FnOnce(&ListValue)>(frame: &Frame, name: &str, fill: F) {
     let Some(mut msg) = process_message_create(Some(&CefString::from(name))) else {
         return;

@@ -70,6 +70,19 @@ fn dispatch(outs: Vec<IngestOut>) -> u8 {
                 if let Some(cb) = display_scale_slot().lock().as_ref() {
                     cb(d);
                 }
+                let pw = state().window_pw();
+                let ph = state().window_ph();
+                let hole = crate::pip::jfn_pip_on_window_resize(pw, ph, d);
+                if hole.w > 0 {
+                    if let Some(plat) = jfn_platform_abi::try_get() {
+                        plat.set_mini_player_hole(hole.x, hole.y, hole.w, hole.h);
+                    }
+                }
+            }
+            IngestOut::VideoAspectChanged(ar) => {
+                crate::exec_js::call(&format!(
+                    "if(window._nativeUpdateVideoAspect) window._nativeUpdateVideoAspect({ar})"
+                ));
             }
             IngestOut::Shutdown => {
                 shutdown_flag().store(true, Ordering::Release);
@@ -95,6 +108,13 @@ pub fn jfn_playback_set_display_scale_handler<F: Fn(f64) + Send + Sync + 'static
 /// (geometry seed) and runtime resize.
 pub fn jfn_playback_set_window_pixels(pw: i32, ph: i32) {
     state().set_window_pixels(pw, ph);
+    let scale = state().display_scale();
+    let hole = crate::pip::jfn_pip_on_window_resize(pw, ph, scale);
+    if hole.w > 0 || hole.x != 0 || hole.y != 0 {
+        if let Some(plat) = jfn_platform_abi::try_get() {
+            plat.set_mini_player_hole(hole.x, hole.y, hole.w, hole.h);
+        }
+    }
 }
 
 pub fn jfn_playback_window_pw() -> i32 {
@@ -248,6 +268,7 @@ pub fn jfn_playback_observe_mpv_properties(backend: u8) -> bool {
             c"video-frame-info",
             mpv_format::MPV_FORMAT_NODE,
         ),
+        (VIDEO_PARAMS, c"video-params", mpv_format::MPV_FORMAT_NODE),
     ];
 
     for &(id, name, fmt) in pairs {
