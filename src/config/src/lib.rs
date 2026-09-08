@@ -53,6 +53,7 @@ struct SettingsData {
     hwdec: String,
     audio_passthrough: String,
     audio_channels: String,
+    audio_normalization: String,
     log_level: String,
     device_name: String,
     window: JfnWindowGeometry,
@@ -71,6 +72,7 @@ impl Default for SettingsData {
             hwdec: String::new(),
             audio_passthrough: String::new(),
             audio_channels: String::new(),
+            audio_normalization: String::new(),
             log_level: String::new(),
             device_name: String::new(),
             window: JfnWindowGeometry::default(),
@@ -129,6 +131,9 @@ struct SettingsFile {
 
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     audio_channels: Option<String>,
+
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    audio_normalization: Option<String>,
 
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     disable_gpu_compositing: Option<bool>,
@@ -210,6 +215,9 @@ struct CliSettings<'a> {
     audio_channels: Option<&'a str>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    audio_normalization: Option<&'a str>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
     disable_gpu_compositing: Option<bool>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -243,6 +251,9 @@ impl SettingsData {
         }
         if let Some(v) = file.audio_channels {
             self.audio_channels = v;
+        }
+        if let Some(v) = file.audio_normalization {
+            self.audio_normalization = v;
         }
         if let Some(v) = file.log_level {
             self.log_level = v;
@@ -315,6 +326,8 @@ impl SettingsData {
                 .then(|| self.audio_passthrough.clone()),
             audio_exclusive: self.audio_exclusive.then_some(true),
             audio_channels: (!self.audio_channels.is_empty()).then(|| self.audio_channels.clone()),
+            audio_normalization: (!self.audio_normalization.is_empty())
+                .then(|| self.audio_normalization.clone()),
             disable_gpu_compositing: self.disable_gpu_compositing.then_some(true),
             transparent_titlebar: (!self.transparent_titlebar).then_some(false),
             log_level: (!self.log_level.is_empty()).then(|| self.log_level.clone()),
@@ -333,6 +346,8 @@ impl SettingsData {
             audio_exclusive: self.audio_exclusive.then_some(true),
             audio_channels: (!self.audio_channels.is_empty())
                 .then_some(self.audio_channels.as_str()),
+            audio_normalization: (!self.audio_normalization.is_empty())
+                .then_some(self.audio_normalization.as_str()),
             disable_gpu_compositing: self.disable_gpu_compositing.then_some(true),
             transparent_titlebar: (!self.transparent_titlebar).then_some(false),
             log_level: (!self.log_level.is_empty()).then_some(self.log_level.as_str()),
@@ -522,6 +537,11 @@ string_accessors!(server_url, set_server_url, server_url);
 string_accessors!(hwdec, set_hwdec, hwdec);
 string_accessors!(audio_passthrough, set_audio_passthrough, audio_passthrough);
 string_accessors!(audio_channels, set_audio_channels, audio_channels);
+string_accessors!(
+    audio_normalization,
+    set_audio_normalization,
+    audio_normalization
+);
 string_accessors!(log_level, set_log_level, log_level);
 
 pub fn device_name() -> String {
@@ -705,6 +725,7 @@ mod tests {
             hwdec: "vaapi".into(),
             audio_passthrough: "eac3".into(),
             audio_channels: "stereo".into(),
+            audio_normalization: "volume=3dB".into(),
             log_level: "debug".into(),
             device_name: "box".into(),
             window: super::JfnWindowGeometry {
@@ -741,6 +762,7 @@ mod tests {
                 "audioPassthrough",
                 "audioExclusive",
                 "audioChannels",
+                "audioNormalization",
                 "disableGpuCompositing",
                 "transparentTitlebar",
                 "logLevel",
@@ -761,6 +783,17 @@ mod tests {
         assert!(data.transparent_titlebar);
         assert!(data.hide_scrollbar);
         assert_eq!(data.window.x, -1);
+        assert!(data.audio_normalization.is_empty());
+    }
+
+    #[test]
+    fn audio_normalization_round_trips() {
+        let data = loaded(r#"{"audioNormalization":"volume=4.250dB"}"#);
+        assert_eq!(data.audio_normalization, "volume=4.250dB");
+        let text = serde_json::to_string(&data.to_file()).expect("serializes");
+        assert!(text.contains(r#""audioNormalization":"volume=4.250dB""#));
+        let cli = data.cli_json(&["no"]);
+        assert!(cli.contains(r#""audioNormalization":"volume=4.250dB""#));
     }
 
     #[test]
