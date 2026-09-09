@@ -19,8 +19,8 @@ use xcb::{Xid, XidNew, x};
 use xkbcommon::xkb::{self, x11 as xkb_x11};
 
 use jfn_input::{
-    jfn_input_dispatch_char, jfn_input_dispatch_history_nav, jfn_input_dispatch_mouse_button,
-    jfn_input_dispatch_mouse_move, jfn_input_dispatch_scroll,
+    jfn_input_dispatch_char, jfn_input_dispatch_history_nav, jfn_input_dispatch_keyboard_focus,
+    jfn_input_dispatch_mouse_button, jfn_input_dispatch_mouse_move, jfn_input_dispatch_scroll,
 };
 use jfn_linux_util::input::jfn_input_dispatch_key_raw;
 use jfn_playback::shutdown::jfn_shutdown_register_waker;
@@ -136,6 +136,9 @@ enum QueuedInputEvent {
         modifiers: u32,
         leave: c_int,
     },
+    KeyboardFocus {
+        gained: c_int,
+    },
     Scroll {
         x: i32,
         y: i32,
@@ -148,8 +151,6 @@ enum QueuedInputEvent {
 struct State {
     conn: Arc<xcb::Connection>,
     window: u32,
-    root: u32,
-    net_active_window: u32,
     xkb_ctx: xkb::Context,
     xkb_kmap: Option<xkb::Keymap>,
     xkb_st: Option<xkb::State>,
@@ -404,8 +405,12 @@ fn handle_button(st: &mut State, detail: u8, event_x: i16, event_y: i16, pressed
         3 => buttons::BTN_RIGHT,
         _ => return,
     };
+    // Do not send `_NET_ACTIVE_WINDOW` here: bouncing X focus to mpv mid-click
+    // lets the WM steal ButtonRelease (or cancel the click via LeaveNotify).
     if pressed {
-        activate_parent(st);
+        let _ = st
+            .dispatch
+            .send(QueuedInputEvent::KeyboardFocus { gained: 1 });
     }
     let _ = st.dispatch.send(QueuedInputEvent::MouseButton {
         code,
@@ -414,24 +419,6 @@ fn handle_button(st: &mut State, detail: u8, event_x: i16, event_y: i16, pressed
         y,
         modifiers: cef_modifiers(st),
     });
-}
-
-fn activate_parent(st: &State) {
-    if st.root == 0 || st.net_active_window == 0 {
-        return;
-    }
-    let ev = x::ClientMessageEvent::new(
-        x::Window::new(st.window),
-        x::Atom::new(st.net_active_window),
-        x::ClientMessageData::Data32([2, 0, 0, 0, 0]),
-    );
-    st.conn.send_request(&x::SendEvent {
-        propagate: false,
-        destination: x::SendEventDest::Window(x::Window::new(st.root)),
-        event_mask: x::EventMask::SUBSTRUCTURE_NOTIFY | x::EventMask::SUBSTRUCTURE_REDIRECT,
-        event: &ev,
-    });
-    let _ = st.conn.flush();
 }
 
 fn handle_motion(st: &mut State, ev: &xcb::x::MotionNotifyEvent) {
@@ -463,6 +450,23 @@ fn handle_leave(st: &State, _ev: &xcb::x::LeaveNotifyEvent) {
         y: st.ptr_y,
         modifiers: cef_modifiers(st),
         leave: 1,
+    });
+}
+
+fn is_real_focus_change(mode: x::NotifyMode, detail: x::NotifyDetail) -> bool {
+    matches!(mode, x::NotifyMode::Normal | x::NotifyMode::WhileGrabbed)
+        && !matches!(
+            detail,
+            x::NotifyDetail::Pointer | x::NotifyDetail::PointerRoot | x::NotifyDetail::Inferior
+        )
+}
+
+fn handle_focus(st: &State, mode: x::NotifyMode, detail: x::NotifyDetail, gained: bool) {
+    if !is_real_focus_change(mode, detail) {
+        return;
+    }
+    let _ = st.dispatch.send(QueuedInputEvent::KeyboardFocus {
+        gained: gained as c_int,
     });
 }
 
@@ -571,7 +575,8 @@ fn input_thread_body(mut st: State) {
         | x::EventMask::BUTTON_RELEASE
         | x::EventMask::POINTER_MOTION
         | x::EventMask::ENTER_WINDOW
-        | x::EventMask::LEAVE_WINDOW;
+        | x::EventMask::LEAVE_WINDOW
+        | x::EventMask::FOCUS_CHANGE;
     st.conn.send_request(&x::ChangeWindowAttributes {
         window: x::Window::new(st.window),
         value_list: &[x::Cw::EventMask(mask)],
@@ -685,6 +690,7 @@ fn dispatch_input_event(ev: QueuedInputEvent) {
             modifiers,
             leave,
         } => jfn_input_dispatch_mouse_move(x, y, modifiers, leave),
+        QueuedInputEvent::KeyboardFocus { gained } => jfn_input_dispatch_keyboard_focus(gained),
         QueuedInputEvent::Scroll {
             x,
             y,
@@ -734,6 +740,8 @@ fn handle_event(st: &mut State, ev: xcb::Event) {
         Event::X(x::Event::MotionNotify(e)) => handle_motion(st, &e),
         Event::X(x::Event::EnterNotify(e)) => handle_enter(st, &e),
         Event::X(x::Event::LeaveNotify(e)) => handle_leave(st, &e),
+        Event::X(x::Event::FocusIn(e)) => handle_focus(st, e.mode(), e.detail(), true),
+        Event::X(x::Event::FocusOut(e)) => handle_focus(st, e.mode(), e.detail(), false),
         Event::Xkb(xkb_ev) => {
             use xcb::xkb;
             match xkb_ev {
@@ -756,14 +764,9 @@ pub fn start(screen_num: i32, parent: u32) -> Option<Handle> {
     };
     let (cursor, cursor_requests) = CursorChannel::new();
     let (dispatch, dispatch_events) = channel();
-    let (root, net_active_window) = crate::x11_state::host()
-        .map(|h| (h.root, h.atoms.net_active_window))
-        .unwrap_or((0, 0));
     let st = State {
         conn: conn.clone(),
         window: parent,
-        root,
-        net_active_window,
         xkb_ctx: xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
         xkb_kmap: None,
         xkb_st: None,
@@ -819,25 +822,69 @@ pub fn start(screen_num: i32, parent: u32) -> Option<Handle> {
     })
 }
 
-/// Capture pointer input directly on a WM-managed overlay.
+/// Capture pointer (and key) input on a WM-managed overlay.
 ///
-/// Buttons go through a *passive grab* (`GrabButton`), not event selection,
-/// because only one client may select `ButtonPress` on a window and the WM may
-/// already hold it — a grab is independent of selection and cannot conflict.
+/// Prefer event selection, including `ButtonPress`. A core `GrabButton` with
+/// `AnyModifier` is `BadAccess` if the WM already grabbed any modifier combo
+/// (Cinnamon's Alt+drag), and Muffin still steals Button1 from an unfocused
+/// `input=false` transient even when a grab is in place.
+///
 /// Must use the same xcb connection the input thread polls.
 pub fn grab_overlay_input(window: u32) {
     let Some(conn) = crate::x11_state::xcb_conn() else {
         return;
     };
     let w = x::Window::new(window);
-    let mask =
-        x::EventMask::POINTER_MOTION | x::EventMask::ENTER_WINDOW | x::EventMask::LEAVE_WINDOW;
+    let mask = x::EventMask::KEY_PRESS
+        | x::EventMask::KEY_RELEASE
+        | x::EventMask::BUTTON_PRESS
+        | x::EventMask::BUTTON_RELEASE
+        | x::EventMask::POINTER_MOTION
+        | x::EventMask::ENTER_WINDOW
+        | x::EventMask::LEAVE_WINDOW
+        | x::EventMask::FOCUS_CHANGE;
     let attr_cookie = conn.send_request_checked(&x::ChangeWindowAttributes {
         window: w,
         value_list: &[x::Cw::EventMask(mask)],
     });
+    let selected = if let Err(e) = conn.check_request(attr_cookie) {
+        tracing::error!(target: "x11::input", "grab_overlay_input: select events on 0x{window:x} failed: {e:?}");
+        let fallback = x::EventMask::KEY_PRESS
+            | x::EventMask::KEY_RELEASE
+            | x::EventMask::POINTER_MOTION
+            | x::EventMask::ENTER_WINDOW
+            | x::EventMask::LEAVE_WINDOW
+            | x::EventMask::FOCUS_CHANGE;
+        let fallback_cookie = conn.send_request_checked(&x::ChangeWindowAttributes {
+            window: w,
+            value_list: &[x::Cw::EventMask(fallback)],
+        });
+        if let Err(e) = conn.check_request(fallback_cookie) {
+            tracing::error!(target: "x11::input", "grab_overlay_input: fallback select on 0x{window:x} failed: {e:?}");
+        }
+        false
+    } else {
+        true
+    };
+
+    // Drop any previous AnyModifier grab so it cannot conflict with a later
+    // unmodified grab, or double-dispatch once selection succeeded.
+    let ungrab = conn.send_request_checked(&x::UngrabButton {
+        button: x::ButtonIndex::Any,
+        grab_window: w,
+        modifiers: x::ModMask::ANY,
+    });
+    let _ = conn.check_request(ungrab);
+
+    if selected {
+        let _ = conn.flush();
+        return;
+    }
+
+    // WM already owns ButtonPress on this window — fall back to an unmodified
+    // passive grab (`AnyModifier` would fail if Alt+click is already grabbed).
     let grab_cookie = conn.send_request_checked(&x::GrabButton {
-        owner_events: true,
+        owner_events: false,
         grab_window: w,
         event_mask: x::EventMask::BUTTON_PRESS
             | x::EventMask::BUTTON_RELEASE
@@ -847,11 +894,8 @@ pub fn grab_overlay_input(window: u32) {
         confine_to: x::Window::none(),
         cursor: x::Cursor::none(),
         button: x::ButtonIndex::Any,
-        modifiers: x::ModMask::ANY,
+        modifiers: x::ModMask::empty(),
     });
-    if let Err(e) = conn.check_request(attr_cookie) {
-        tracing::error!(target: "x11::input", "grab_overlay_input: select events on 0x{window:x} failed: {e:?}");
-    }
     if let Err(e) = conn.check_request(grab_cookie) {
         tracing::error!(target: "x11::input", "grab_overlay_input: GrabButton on 0x{window:x} failed: {e:?}");
     }
@@ -860,5 +904,34 @@ pub fn grab_overlay_input(window: u32) {
 pub fn set_cursor(handle: &Handle, shape: CursorShape) {
     if let Some(cursor) = handle.cursor.as_ref() {
         cursor.set(shape);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn real_focus_ignores_pointer_detail_and_grab_mode() {
+        assert!(is_real_focus_change(
+            x::NotifyMode::Normal,
+            x::NotifyDetail::Nonlinear
+        ));
+        assert!(is_real_focus_change(
+            x::NotifyMode::WhileGrabbed,
+            x::NotifyDetail::Ancestor
+        ));
+        assert!(!is_real_focus_change(
+            x::NotifyMode::Normal,
+            x::NotifyDetail::Pointer
+        ));
+        assert!(!is_real_focus_change(
+            x::NotifyMode::Normal,
+            x::NotifyDetail::PointerRoot
+        ));
+        assert!(!is_real_focus_change(
+            x::NotifyMode::Grab,
+            x::NotifyDetail::Nonlinear
+        ));
     }
 }

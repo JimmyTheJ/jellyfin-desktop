@@ -300,13 +300,18 @@ fn create_overlay_window(
         host.atoms.motif_wm_hints,
         &[2_u32, 0, 0, 0, 0],
     );
-    // WM_HINTS: InputHint set, input=false; focus should stay on mpv.
+    // WM_HINTS: InputHint set, input=true. The overlay must be allowed to take
+    // pointer focus: Cinnamon/Muffin intercepts Button1 on input=false
+    // transients (activation, not a client click). Wheel and motion still
+    // reach the overlay, which is why hover/scroll can work while tiles do not.
+    // Keyboard events are selected on the overlay too, so CEF still receives
+    // keys while it holds X focus.
     let _ = conn.change_property32(
         PropMode::REPLACE,
         win,
         u32::from(AtomEnum::WM_HINTS),
         u32::from(AtomEnum::WM_HINTS),
-        &[1_u32, 0, 0, 0, 0, 0, 0, 0, 0],
+        &[1_u32, 1, 0, 0, 0, 0, 0, 0, 0],
     );
     let _ = conn.change_property32(
         PropMode::REPLACE,
