@@ -347,13 +347,23 @@ pub fn jfn_mpv_set_subtitle_track(id: i64) {
 /// Set the runtime audio filter chain (`af`) on the live handle. An empty
 /// string clears any previously applied chain. Used per-file to apply audio
 /// normalization (a static `volume=NdB` gain or a real-time loudnorm preset)
-/// before the next `loadfile`; the async writes stay FIFO-ordered on mpv's
-/// core thread so the filter is in place when the stream opens.
+/// or the local night-mode fallback before the next `loadfile`; the async
+/// writes stay FIFO-ordered on mpv's core thread so the filter is in place
+/// when the stream opens.
 pub fn jfn_mpv_set_audio_filters(filters: &str) {
     let Ok(c) = CString::new(filters) else {
         return;
     };
     unsafe { set_str(c"af", &c) };
+}
+
+/// Set `audio-spdif`. An empty string clears bitstream passthrough so an
+/// audio filter can run. Same FIFO ordering as [`jfn_mpv_set_audio_filters`].
+pub fn jfn_mpv_set_audio_spdif(codecs: &str) {
+    let Ok(c) = CString::new(codecs) else {
+        return;
+    };
+    unsafe { set_str(c"audio-spdif", &c) };
 }
 
 pub unsafe fn jfn_mpv_sub_add(url: *const c_char) {

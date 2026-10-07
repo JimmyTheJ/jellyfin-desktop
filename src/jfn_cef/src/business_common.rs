@@ -70,6 +70,7 @@ pub(crate) fn apply_setting_value(_section: &str, key: &str, value: Option<&str>
         "audioExclusive" => jfn_config::set_audio_exclusive(value == "true"),
         "audioChannels" => jfn_config::set_audio_channels(value),
         "audioNormalization" => jfn_config::set_audio_normalization(value),
+        "audioCompression" => jfn_config::set_audio_compression(value),
         "hideScrollbar" => jfn_config::set_hide_scrollbar(value == "true"),
         "logLevel" => jfn_config::set_log_level(value),
         "forceTranscoding" => jfn_config::set_force_transcoding(value == "true"),

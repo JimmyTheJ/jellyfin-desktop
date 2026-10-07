@@ -25,8 +25,9 @@ use jfn_color::theme::{jfn_theme_color_on_color, jfn_theme_color_set_video_mode}
 use jfn_mpv::api::{
     jfn_mpv_audio_add, jfn_mpv_load_file, jfn_mpv_pause, jfn_mpv_play, jfn_mpv_seek_absolute,
     jfn_mpv_set_aspect_mode, jfn_mpv_set_audio_delay, jfn_mpv_set_audio_filters,
-    jfn_mpv_set_audio_track, jfn_mpv_set_muted, jfn_mpv_set_speed, jfn_mpv_set_subtitle_delay,
-    jfn_mpv_set_subtitle_track, jfn_mpv_set_volume, jfn_mpv_stop, jfn_mpv_sub_add,
+    jfn_mpv_set_audio_spdif, jfn_mpv_set_audio_track, jfn_mpv_set_muted, jfn_mpv_set_speed,
+    jfn_mpv_set_subtitle_delay, jfn_mpv_set_subtitle_track, jfn_mpv_set_volume, jfn_mpv_stop,
+    jfn_mpv_sub_add,
 };
 use jfn_mpv::boot::jfn_mpv_handle_get;
 use jfn_playback::ingest_driver::jfn_playback_fullscreen;
@@ -181,31 +182,95 @@ fn parse_normalization_gain_db(d: &serde_json::Map<String, Value>) -> Option<f64
         .or_else(|| json_number(d.get("LUFS")).map(|lufs| -18.0 - lufs))
 }
 
-/// Apply (or clear) the audio normalization filter chain for the item about
-/// to load. The `audioNormalization` setting holds the real-time mpv filter
-/// preset (empty = off). When the server has measured this item's loudness we
-/// instead apply a precise, artifact-free static `volume=NdB` gain; otherwise
-/// the chosen preset is used. Must be called before `loadfile` so the filter
-/// is in place when the new stream opens.
-fn apply_audio_normalization(gain_db: Option<f64>) {
-    let preset = jfn_config::audio_normalization();
+/// mpv `af` chain matching the Jellyfin server's `AudioCompressionFilter.NightFilter`.
+/// Used when night mode is on and the stream URL was not built with that mode,
+/// so the compressor never ran on the server.
+const LOCAL_NIGHT_AF: &str = "lavfi=[acompressor=threshold=0.125:ratio=4:attack=20:release=250:makeup=2:knee=4:link=average:detection=rms,alimiter=limit=0.89:attack=5:level=0]";
+
+/// `AudioCompression=Night` on the playback URL means the server already
+/// encoded the night-mode compressor into the stream.
+fn server_applied_night_mode(url: &str) -> bool {
+    let Some((_, query)) = url.split_once('?') else {
+        return false;
+    };
+    query.split('&').any(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        key.eq_ignore_ascii_case("AudioCompression") && value.eq_ignore_ascii_case("Night")
+    })
+}
+
+/// Filter string to write to mpv `af` before loadfile.
+///
+/// Night mode requested locally, but missing from the URL, replaces the
+/// normalization preset: both write `af`, and the server's night filter is
+/// the processing the user asked for. When the server already applied night
+/// mode, the local normalization preset still runs on the encoded result.
+fn audio_filter_for_playback(
+    night_requested: bool,
+    server_night: bool,
+    preset: &str,
+    gain_db: Option<f64>,
+) -> String {
+    if night_requested && !server_night {
+        return LOCAL_NIGHT_AF.to_string();
+    }
     if preset.is_empty() {
-        // Normalization off — clear any filter left over from a previous file.
-        jfn_mpv_set_audio_filters("");
-        return;
+        return String::new();
     }
     match gain_db {
-        Some(g) => {
-            let af = format!("volume={g:.3}dB");
-            jfn_logging::log(
-                jfn_logging::CATEGORY_CEF,
-                jfn_logging::LEVEL_INFO,
-                &format!("playerLoad: applying static gain {g:.3} dB from server LUFS data"),
-            );
-            jfn_mpv_set_audio_filters(&af);
-        }
-        None => jfn_mpv_set_audio_filters(&preset),
+        Some(g) => format!("volume={g:.3}dB"),
+        None => preset.to_string(),
     }
+}
+
+/// Bitstream passthrough skips audio filters. Clear it only while the local
+/// night-mode fallback is active, and put the saved codec list back after.
+fn sync_spdif_for_local_night(local_night: bool) {
+    static ACTIVE: Mutex<bool> = Mutex::new(false);
+    let mut active = ACTIVE.lock();
+    if *active == local_night {
+        return;
+    }
+    *active = local_night;
+    let codecs = if local_night {
+        String::new()
+    } else {
+        jfn_config::audio_passthrough()
+    };
+    jfn_mpv_set_audio_spdif(&codecs);
+}
+
+/// Apply (or clear) audio processing for the item about to load. Must run
+/// before `loadfile` so the filter is in place when the new stream opens.
+fn apply_playback_audio(url: &str, gain_db: Option<f64>) {
+    let night_requested = jfn_config::audio_compression() == "Night";
+    let server_night = server_applied_night_mode(url);
+    let local_night = night_requested && !server_night;
+    sync_spdif_for_local_night(local_night);
+
+    let preset = jfn_config::audio_normalization();
+    let af = audio_filter_for_playback(night_requested, server_night, &preset, gain_db);
+    if local_night {
+        jfn_logging::log(
+            jfn_logging::CATEGORY_CEF,
+            jfn_logging::LEVEL_INFO,
+            "playerLoad: night mode requested but the stream URL has no AudioCompression=Night; applying the compressor locally",
+        );
+    } else if server_night {
+        jfn_logging::log(
+            jfn_logging::CATEGORY_CEF,
+            jfn_logging::LEVEL_INFO,
+            "playerLoad: server encoded night-mode audio compression",
+        );
+    }
+    if !local_night && let Some(g) = gain_db.filter(|_| !preset.is_empty()) {
+        jfn_logging::log(
+            jfn_logging::CATEGORY_CEF,
+            jfn_logging::LEVEL_INFO,
+            &format!("playerLoad: applying static gain {g:.3} dB from server LUFS data"),
+        );
+    }
+    jfn_mpv_set_audio_filters(&af);
 }
 
 fn media_type_to_pb(t: u8) -> PbMediaType {
@@ -286,9 +351,9 @@ fn handle_player_load(args: &ListValue) {
         post_metadata(&meta);
     }
 
-    // Apply audio normalization (static server gain or real-time preset)
-    // before loadfile so it takes effect on the incoming stream.
-    apply_audio_normalization(meta.normalization_gain);
+    // Apply night-mode compression or loudness normalization before loadfile
+    // so it takes effect on the incoming stream.
+    apply_playback_audio(&url, meta.normalization_gain);
 
     let Some(url_c) = js_cstr_or_warn("playerLoad url", &url) else {
         return;
@@ -475,7 +540,10 @@ fn handle_message(message: BrowserMessage) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{MT_VIDEO, parse_metadata_json, parse_normalization_gain_db};
+    use super::{
+        LOCAL_NIGHT_AF, MT_VIDEO, audio_filter_for_playback, parse_metadata_json,
+        parse_normalization_gain_db, server_applied_night_mode,
+    };
     use serde_json::{Map, Value};
 
     fn obj(json: &str) -> Map<String, Value> {
@@ -517,5 +585,47 @@ mod tests {
             parse_metadata_json(r#"{"Name":"Ep","Type":"Episode","NormalizationGain":3.25}"#);
         assert_eq!(meta.normalization_gain, Some(3.25));
         assert_eq!(meta.media_type, MT_VIDEO);
+    }
+
+    #[test]
+    fn detects_night_mode_query_param() {
+        assert!(server_applied_night_mode(
+            "http://host/Videos/x/master.m3u8?api_key=a&AudioCompression=Night"
+        ));
+        assert!(server_applied_night_mode(
+            "http://host/v?audiocompression=night&static=true"
+        ));
+        assert!(!server_applied_night_mode(
+            "http://host/v?AudioCompression=None"
+        ));
+        assert!(!server_applied_night_mode("http://host/v"));
+        assert!(!server_applied_night_mode(
+            "http://host/AudioCompression=Night"
+        ));
+    }
+
+    #[test]
+    fn local_night_replaces_normalization_filter() {
+        assert_eq!(
+            audio_filter_for_playback(true, false, "lavfi=[loudnorm]", Some(1.0)),
+            LOCAL_NIGHT_AF
+        );
+    }
+
+    #[test]
+    fn server_night_keeps_static_gain() {
+        assert_eq!(
+            audio_filter_for_playback(true, true, "lavfi=[loudnorm]", Some(1.5)),
+            "volume=1.500dB"
+        );
+    }
+
+    #[test]
+    fn normalization_off_clears_the_filter() {
+        assert_eq!(audio_filter_for_playback(false, false, "", None), "");
+        assert_eq!(
+            audio_filter_for_playback(false, false, "lavfi=[loudnorm]", None),
+            "lavfi=[loudnorm]"
+        );
     }
 }

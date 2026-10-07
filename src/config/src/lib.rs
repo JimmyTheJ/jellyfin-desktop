@@ -54,6 +54,7 @@ struct SettingsData {
     audio_passthrough: String,
     audio_channels: String,
     audio_normalization: String,
+    audio_compression: String,
     log_level: String,
     device_name: String,
     window: JfnWindowGeometry,
@@ -73,6 +74,7 @@ impl Default for SettingsData {
             audio_passthrough: String::new(),
             audio_channels: String::new(),
             audio_normalization: String::new(),
+            audio_compression: String::new(),
             log_level: String::new(),
             device_name: String::new(),
             window: JfnWindowGeometry::default(),
@@ -134,6 +136,9 @@ struct SettingsFile {
 
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     audio_normalization: Option<String>,
+
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    audio_compression: Option<String>,
 
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     disable_gpu_compositing: Option<bool>,
@@ -218,6 +223,9 @@ struct CliSettings<'a> {
     audio_normalization: Option<&'a str>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    audio_compression: Option<&'a str>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
     disable_gpu_compositing: Option<bool>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -254,6 +262,9 @@ impl SettingsData {
         }
         if let Some(v) = file.audio_normalization {
             self.audio_normalization = v;
+        }
+        if let Some(v) = file.audio_compression {
+            self.audio_compression = normalize_audio_compression(&v);
         }
         if let Some(v) = file.log_level {
             self.log_level = v;
@@ -328,6 +339,8 @@ impl SettingsData {
             audio_channels: (!self.audio_channels.is_empty()).then(|| self.audio_channels.clone()),
             audio_normalization: (!self.audio_normalization.is_empty())
                 .then(|| self.audio_normalization.clone()),
+            audio_compression: (!self.audio_compression.is_empty())
+                .then(|| self.audio_compression.clone()),
             disable_gpu_compositing: self.disable_gpu_compositing.then_some(true),
             transparent_titlebar: (!self.transparent_titlebar).then_some(false),
             log_level: (!self.log_level.is_empty()).then(|| self.log_level.clone()),
@@ -348,6 +361,8 @@ impl SettingsData {
                 .then_some(self.audio_channels.as_str()),
             audio_normalization: (!self.audio_normalization.is_empty())
                 .then_some(self.audio_normalization.as_str()),
+            audio_compression: (!self.audio_compression.is_empty())
+                .then_some(self.audio_compression.as_str()),
             disable_gpu_compositing: self.disable_gpu_compositing.then_some(true),
             transparent_titlebar: (!self.transparent_titlebar).then_some(false),
             log_level: (!self.log_level.is_empty()).then_some(self.log_level.as_str()),
@@ -544,6 +559,26 @@ string_accessors!(
 );
 string_accessors!(log_level, set_log_level, log_level);
 
+const AUDIO_COMPRESSION_NIGHT: &str = "Night";
+
+/// Server `AudioCompression` mode. Empty means off. Only `Night` is stored;
+/// the Jellyfin server applies that mode while it encodes audio.
+fn normalize_audio_compression(v: &str) -> String {
+    if v == AUDIO_COMPRESSION_NIGHT {
+        AUDIO_COMPRESSION_NIGHT.to_string()
+    } else {
+        String::new()
+    }
+}
+
+pub fn audio_compression() -> String {
+    state().lock().data.audio_compression.clone()
+}
+
+pub fn set_audio_compression(v: &str) {
+    state().lock().data.audio_compression = normalize_audio_compression(v);
+}
+
 pub fn device_name() -> String {
     state().lock().data.device_name.clone()
 }
@@ -726,6 +761,7 @@ mod tests {
             audio_passthrough: "eac3".into(),
             audio_channels: "stereo".into(),
             audio_normalization: "volume=3dB".into(),
+            audio_compression: "Night".into(),
             log_level: "debug".into(),
             device_name: "box".into(),
             window: super::JfnWindowGeometry {
@@ -763,6 +799,7 @@ mod tests {
                 "audioExclusive",
                 "audioChannels",
                 "audioNormalization",
+                "audioCompression",
                 "disableGpuCompositing",
                 "transparentTitlebar",
                 "logLevel",
@@ -794,6 +831,21 @@ mod tests {
         assert!(text.contains(r#""audioNormalization":"volume=4.250dB""#));
         let cli = data.cli_json(&["no"]);
         assert!(cli.contains(r#""audioNormalization":"volume=4.250dB""#));
+    }
+
+    #[test]
+    fn audio_compression_round_trips_only_night() {
+        let data = loaded(r#"{"audioCompression":"Night"}"#);
+        assert_eq!(data.audio_compression, "Night");
+        let text = serde_json::to_string(&data.to_file()).expect("serializes");
+        assert!(text.contains(r#""audioCompression":"Night""#));
+        let cli = data.cli_json(&["no"]);
+        assert!(cli.contains(r#""audioCompression":"Night""#));
+
+        let ignored = loaded(r#"{"audioCompression":"loud"}"#);
+        assert!(ignored.audio_compression.is_empty());
+        let ignored_text = serde_json::to_string(&ignored.to_file()).expect("serializes");
+        assert!(!ignored_text.contains("audioCompression"));
     }
 
     #[test]

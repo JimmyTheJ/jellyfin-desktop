@@ -97,7 +97,8 @@
                 audioPassthrough: _savedSettings.audioPassthrough || '',
                 audioExclusive: _savedSettings.audioExclusive || false,
                 audioChannels: _savedSettings.audioChannels || '',
-                audioNormalization: _savedSettings.audioNormalization || ''
+                audioNormalization: _savedSettings.audioNormalization || '',
+                audioCompression: _savedSettings.audioCompression || ''
             },
             transcode: {
                 forceTranscoding: !!_savedSettings.forceTranscoding
@@ -128,6 +129,10 @@
                     { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=20:linear=true]', title: 'Light (Loudness Leveling)' },
                     { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=11,acompressor=threshold=0.125:ratio=4:attack=300:release=1500:makeup=2]', title: 'TV & Movies (Dynamic Range Compression)' },
                     { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=11,acompressor=threshold=0.063:ratio=8:attack=200:release=1000:makeup=3.16]', title: 'Night Mode (Maximum Compression)' }
+                ]},
+                { key: 'audioCompression', displayName: 'Night Mode', help: 'Lower loud peaks and raise quiet dialogue without a loudness scan. Asks the server to compress dynamics while it encodes audio; video can still be copied. If the server does not apply it, the same filter runs locally and bitstream passthrough is turned off for that item. Applies on the next played item.', options: [
+                    { value: '', title: 'Off' },
+                    { value: 'Night', title: 'On' }
                 ]}
             ],
             transcode: [
@@ -175,6 +180,68 @@
             ]
         });
     }
+
+    // Ask the server for night-mode compression on the playback-decision
+    // requests. jellyfin-web posts PlaybackInfo / LiveStreams/Open without
+    // this field; the server then refuses a pure direct play and encodes
+    // audio with AudioCompressionFilter while it can still copy video.
+    function audioCompressionMode() {
+        const mode = window.jmpInfo
+            && window.jmpInfo.settings
+            && window.jmpInfo.settings.audio
+            && window.jmpInfo.settings.audio.audioCompression;
+        return mode === 'Night' ? 'Night' : '';
+    }
+
+    function isAudioCompressionRequest(url) {
+        return typeof url === 'string'
+            && (/\/Items\/[^/?#]+\/PlaybackInfo(?:[?#]|$)/.test(url)
+                || /\/LiveStreams\/Open(?:[?#]|$)/.test(url));
+    }
+
+    function injectAudioCompression(body) {
+        const mode = audioCompressionMode();
+        if (!mode || typeof body !== 'string' || !body) return body;
+        let data;
+        try {
+            data = JSON.parse(body);
+        } catch (e) {
+            return body;
+        }
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return body;
+        data.AudioCompression = mode;
+        return JSON.stringify(data);
+    }
+
+    const origFetch = window.fetch;
+    if (typeof origFetch === 'function') {
+        window.fetch = function(input, init) {
+            if (init && typeof init.body === 'string') {
+                const url = typeof input === 'string' ? input : (input && input.url) || '';
+                if (isAudioCompressionRequest(url)) {
+                    const next = Object.assign({}, init, { body: injectAudioCompression(init.body) });
+                    return origFetch.call(this, input, next);
+                }
+            }
+            return origFetch.apply(this, arguments);
+        };
+    }
+
+    const origXhrOpen = XMLHttpRequest.prototype.open;
+    const origXhrSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function(method, url) {
+        this._jfnMethod = method;
+        this._jfnUrl = typeof url === 'string' ? url : String(url || '');
+        return origXhrOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function(body) {
+        if (String(this._jfnMethod || '').toUpperCase() === 'POST'
+            && isAudioCompressionRequest(this._jfnUrl)
+            && typeof body === 'string') {
+            body = injectAudioCompression(body);
+        }
+        return origXhrSend.call(this, body);
+    };
 
     // Player state
     const playerState = {
