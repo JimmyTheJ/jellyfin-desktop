@@ -10,12 +10,96 @@
             this.artworkAbortController = null;
             this.pendingArtworkUrl = null;
             this.attachedPlayer = null;
+            this.remoteClient = null;
+            this.unsubscribeRemote = null;
 
             console.debug('[Media] inputPlugin constructed with playbackManager:', !!playbackManager);
 
             if (playbackManager && window.Events) {
+                this.installRemoteStateReporting(playbackManager);
                 this.setupEvents(playbackManager);
             }
+        }
+
+        installRemoteStateReporting(pm) {
+            // jellyfin-web copies PlayState into its regular start/progress reports.
+            // Add the native player's applied mode to those reports, including
+            // when the player is paused or has just changed streams.
+            const getPlayerState = pm.getPlayerState;
+            this.originalGetPlayerState = getPlayerState;
+            this.remoteGetPlayerState = function(player, ...args) {
+                const state = getPlayerState.call(this, player, ...args);
+                const active = player || this.getCurrentPlayer();
+                if (active instanceof window.MpvPlayerBase && active.audioNormalizationMode != null && state.PlayState) {
+                    state.PlayState.AudioNormalizationMode = active.audioNormalizationMode;
+                }
+                return state;
+            };
+            pm.getPlayerState = this.remoteGetPlayerState;
+        }
+
+        attachRemoteCommands() {
+            const client = window.ApiClient;
+            if (!client || this.remoteClient === client) return;
+            this.detachRemoteCommands();
+            this.remoteClient = client;
+            const receive = message => {
+                if (this.remoteClient === client && window.ApiClient === client &&
+                    message?.MessageType === 'GeneralCommand' && message.Data?.Name === 'SetAudioNormalizationMode') {
+                    this.changeRemoteAudioMode(client, message.Data.Arguments?.Mode);
+                }
+            };
+            // Reuse the web client's authenticated, reconnecting socket.
+            if (typeof client.subscribe === 'function') {
+                this.unsubscribeRemote = client.subscribe(['GeneralCommand'], receive);
+            } else {
+                const onMessage = (_event, message) => receive(message);
+                window.Events.on(client, 'message', onMessage);
+                this.unsubscribeRemote = () => window.Events.off(client, 'message', onMessage);
+            }
+        }
+
+        detachRemoteCommands() {
+            this.unsubscribeRemote?.();
+            this.unsubscribeRemote = null;
+            this.remoteClient = null;
+        }
+
+        changeRemoteAudioMode(client, mode) {
+            const pm = this.playbackManager;
+            const player = pm.getCurrentPlayer();
+            if (!(player instanceof window.MpvPlayerBase) || !player.currentSrc() ||
+                !['Off', 'Light', 'TvMovies', 'Night'].includes(mode)) return;
+
+            const state = pm.getPlayerState(player);
+            const item = state.NowPlayingItem;
+            if (!item?.Id || item.ServerId !== client.serverId()) return;
+
+            // A compressed server stream must be reopened to remove compression.
+            // Reselecting its current track uses the web client's stream change
+            // path, retaining the active item, queue and position.
+            const reopen = window.api.player.serverNightCompression(player.currentSrc()) && mode !== 'Night';
+            if (reopen && pm.playMethod(player) !== 'Transcode') return;
+            if (!window.api.player.setRemoteAudioMode(mode)) return;
+
+            if (reopen) {
+                if (!player.audioReload || Date.now() >= player.audioReload.expires) {
+                    player.audioReload = { itemId: item.Id, paused: player.paused(), expires: Date.now() + 30000 };
+                    pm.setAudioStreamIndex(pm.getAudioStreamIndex(player), player);
+                }
+            } else {
+                player.audioNormalizationMode = mode;
+            }
+
+            // Publish the applied mode immediately. While a compressed stream
+            // is being reopened, the old stream still reports Night; the next
+            // regular playback report includes the new mode.
+            const report = pm.getPlayerState(player);
+            Promise.resolve(client.reportPlaybackProgress({
+                ...report.PlayState,
+                ItemId: item.Id,
+                EventName: 'audionormalizationchange'
+            })).catch(error => console.warn('[Media] Remote audio mode report failed:', error));
         }
 
         notifyMetadata(item) {
@@ -213,6 +297,7 @@
 
             window.Events.on(pm, 'playbackstart', (e, player) => {
                 console.debug('[Media] playbackstart event, player:', !!player);
+                if (player instanceof window.MpvPlayerBase) self.attachRemoteCommands();
 
                 const state = pm.getPlayerState ? pm.getPlayerState() : null;
 
@@ -289,6 +374,7 @@
 
                 const isNavigating = !!(stopInfo && stopInfo.nextMediaType);
                 if (!isNavigating) {
+                    self.detachRemoteCommands();
                     console.debug('[Media] Playback truly stopped, clearing state');
                     if (window.jmpNative) window.jmpNative.notifyPlaybackState('Stopped');
                 } else {
@@ -350,6 +436,10 @@
         }
 
         destroy() {
+            this.detachRemoteCommands();
+            if (this.playbackManager?.getPlayerState === this.remoteGetPlayerState) {
+                this.playbackManager.getPlayerState = this.originalGetPlayerState;
+            }
             this.stopPositionUpdates();
             if (this.artworkAbortController) {
                 this.artworkAbortController.abort();

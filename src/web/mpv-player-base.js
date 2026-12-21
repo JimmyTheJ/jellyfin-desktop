@@ -17,6 +17,8 @@
 
             this._currentSrc = null;
             this._currentPlayOptions = null;
+            this.audioNormalizationMode = null;
+            this.audioReload = null;
             this._started = false;
 
             this.handlers = {
@@ -70,6 +72,8 @@
             this._currentTime = null;
             this._currentSrc = null;
             this._currentPlayOptions = null;
+            this.audioNormalizationMode = null;
+            this.audioReload = null;
         }
 
         currentSrc() { return this._currentSrc; }
@@ -107,6 +111,11 @@
             return new Promise((resolve) => {
                 const val = options.url;
                 this._currentSrc = val;
+                this.audioNormalizationMode = window.api.player.playbackAudioMode(val);
+                const reload = this.audioReload;
+                this.audioReload = null;
+                const restorePause = reload?.itemId === options.item?.Id &&
+                    reload?.paused && Date.now() < reload.expires;
                 console.debug(`[Media] [${this.logTag}] Playing:`, val);
 
                 const ms = Math.round((options.playerStartPositionTicks || 0) / 10000);
@@ -127,7 +136,10 @@
                     subParam,
                     externalAudioUrl,
                     externalSubUrl,
-                    resolve);
+                    () => {
+                        if (restorePause) this.pause();
+                        resolve();
+                    });
             });
         }
 

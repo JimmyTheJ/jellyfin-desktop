@@ -125,10 +125,10 @@
                     { value: '7.1', title: '7.1 Surround' }
                 ]},
                 { key: 'audioNormalization', displayName: 'Audio Normalization', help: 'Normalize loudness so quiet scenes stay audible and loud scenes don\'t peak. When the server has analyzed a file\'s loudness, a precise artifact-free static gain is applied automatically. Otherwise falls back to real-time normalization. Requires audio decoding — disables bitstream passthrough. Applies on the next played item.', options: [
-                    { value: '', title: 'Off' },
-                    { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=20:linear=true]', title: 'Light (Loudness Leveling)' },
-                    { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=11,acompressor=threshold=0.125:ratio=4:attack=300:release=1500:makeup=2]', title: 'TV & Movies (Dynamic Range Compression)' },
-                    { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=11,acompressor=threshold=0.063:ratio=8:attack=200:release=1000:makeup=3.16]', title: 'Night Mode (Maximum Compression)' }
+                    { value: '', title: 'Off', remoteMode: 'Off' },
+                    { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=20:linear=true]', title: 'Light (Loudness Leveling)', remoteMode: 'Light' },
+                    { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=11,acompressor=threshold=0.125:ratio=4:attack=300:release=1500:makeup=2]', title: 'TV & Movies (Dynamic Range Compression)', remoteMode: 'TvMovies' },
+                    { value: 'lavfi=[loudnorm=I=-18:TP=-1.5:LRA=11,acompressor=threshold=0.063:ratio=8:attack=200:release=1000:makeup=3.16]', title: 'Night Mode (Maximum Compression)', remoteMode: 'Night' }
                 ]},
                 { key: 'audioCompression', displayName: 'Night Mode', help: 'Lower loud peaks and raise quiet dialogue without a loudness scan. Asks the server to compress dynamics while it encodes audio; video can still be copied. If the server does not apply it, the same filter runs locally and bitstream passthrough is turned off for that item. Applies on the next played item.', options: [
                     { value: '', title: 'Off' },
@@ -193,6 +193,37 @@
         return mode === 'Night' ? 'Night' : '';
     }
 
+    const normalizationOptions = jmpInfo.settingsDescriptions.audio
+        .find(setting => setting.key === 'audioNormalization').options;
+
+    function serverNightCompression(url) {
+        if (!url) return false;
+        const query = url.split('?')[1] || '';
+        return Array.from(new URLSearchParams(query)).some(([key, value]) =>
+            key.toLowerCase() === 'audiocompression' && value.toLowerCase() === 'night');
+    }
+
+    function playbackAudioMode(url) {
+        if (serverNightCompression(url) || audioCompressionMode() === 'Night') return 'Night';
+        const preset = jmpInfo.settings.audio.audioNormalization;
+        return normalizationOptions.find(option => option.value === preset)?.remoteMode ?? null;
+    }
+
+    function setRemoteAudioMode(mode) {
+        const option = normalizationOptions.find(option => option.remoteMode === mode);
+        if (!option || !window.jmpNative?.playerRefreshAudioProcessing) return false;
+
+        // Night uses the server's compressor where available, or the native
+        // mpv fallback for the current stream. Never apply both compressors.
+        const audio = jmpInfo.settings.audio;
+        audio.audioCompression = mode === 'Night' ? 'Night' : '';
+        audio.audioNormalization = mode === 'Night' ? '' : option.value;
+        window.api.settings.setValue('audio', 'audioCompression', audio.audioCompression);
+        window.api.settings.setValue('audio', 'audioNormalization', audio.audioNormalization);
+        window.jmpNative.playerRefreshAudioProcessing();
+        return true;
+    }
+
     function isAudioCompressionRequest(url) {
         return typeof url === 'string'
             && (/\/Items\/[^/?#]+\/PlaybackInfo(?:[?#]|$)/.test(url)
@@ -255,6 +286,9 @@
     // window.api.player - MPV control API
     window.api = {
         player: {
+            playbackAudioMode,
+            serverNightCompression,
+            setRemoteAudioMode,
             // Signals (Qt-style)
             playing: createSignal('playing'),
             paused: createSignal('paused'),
