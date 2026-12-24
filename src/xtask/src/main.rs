@@ -35,8 +35,15 @@ enum Cmd {
     Install(InstallArgs),
     Package(PackageArgs),
     FetchCef,
-    /// Print the full version string (`<semver>+<short-sha>[-dirty]`).
-    Version,
+    /// Print the next, reserved, or staged build version.
+    Version {
+        /// Reserve a local number for a build driven by a packaging script.
+        #[arg(long, conflicts_with = "built")]
+        allocate: bool,
+        /// Read the version from a previously staged build directory.
+        #[arg(long)]
+        built: Option<PathBuf>,
+    },
 }
 
 #[derive(clap::Args, Clone)]
@@ -56,6 +63,9 @@ pub struct BuildArgs {
     /// Disable the KWin per-window titlebar color feature (drops the default cargo feature).
     #[arg(long)]
     pub no_kde_palette: bool,
+    /// Build with Cargo’s debug profile instead of release.
+    #[arg(long)]
+    pub debug: bool,
     /// Build directory (staged binary + runtime resources land here).
     #[arg(long, default_value = "build")]
     pub out: PathBuf,
@@ -91,8 +101,12 @@ fn main() -> Result<()> {
         Cmd::FetchCef => {
             cef::ensure(&paths::cef_cache_dir()).map(|dir| println!("CEF ready: {}", dir.display()))
         }
-        Cmd::Version => {
-            println!("{}", version::read()?.full);
+        Cmd::Version { allocate, built } => {
+            let number = match built {
+                Some(path) => version::built(&path)?.0,
+                None => version::resolve(allocate)?,
+            };
+            println!("{number}");
             Ok(())
         }
     }

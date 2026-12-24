@@ -7,18 +7,18 @@ SCRIPT_DIR="$(cd "$(dirname "${0}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 APP_NAME="Jellium Desktop.app"
 APP_DIR="${PROJECT_ROOT}/build/output/${APP_NAME}"
-DIST_DIR="${PROJECT_ROOT}/dist"
+DIST_DIR="${PROJECT_ROOT}/dist/${JELLIUM_MACOS_TARGET:-macos-$(uname -m)}"
 
 if [ ! -d "${APP_DIR}" ]; then
     echo "error: ${APP_DIR} not found. Run 'just build' first" >&2
     exit 1
 fi
 
-VERSION="$(cargo run --quiet --manifest-path "${PROJECT_ROOT}/src/xtask/Cargo.toml" -- version)"
-ARCH="$(uname -m)"
+VERSION="$(cargo run --quiet --manifest-path "${PROJECT_ROOT}/src/xtask/Cargo.toml" -- version --built "${PROJECT_ROOT}/build")"
+PROFILE="$(sed 's/.*-//' "${PROJECT_ROOT}/build/jellium-build-version")"
 mkdir -p "${DIST_DIR}"
 
-DMG_NAME="JelliumDesktop-${VERSION}-macos-${ARCH}.dmg"
+DMG_NAME="jellium-desktop-${VERSION}-${PROFILE}.dmg"
 rm -f "${DIST_DIR}/${DMG_NAME}"
 
 create-dmg \

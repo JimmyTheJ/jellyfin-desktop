@@ -1,17 +1,14 @@
 name: build-linux-flatpak
 
 on:
-  workflow_dispatch:
-  pull_request:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      build-number:
+        required: true
+        type: number
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+env:
+  JELLIUM_BUILD_NUMBER: ${{ inputs.build-number }}
 
 jobs:
   build:
@@ -47,4 +44,4 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: linux-flatpak-x86_64
-          path: dist/JelliumDesktop-*.flatpak
+          path: dist/linux-*/jellium-desktop-*-release.flatpak

@@ -29,17 +29,16 @@ const TARGET: Target = if cfg!(target_os = "windows") {
 };
 
 pub fn run(args: &PackageArgs) -> Result<()> {
-    let ver = version::read()?;
-    let dist = std::path::absolute(&args.dist)?;
-    std::fs::create_dir_all(&dist)?;
-
     let prefix = install::run(&args.install)?;
-
-    let arch = current_arch();
-    let name = format!("JelliumDesktop-{}-{}-{}", ver.full, TARGET.os_slug, arch);
+    let (number, profile) = version::built(&args.install.build.out)?;
+    let dist =
+        std::path::absolute(&args.dist)?.join(format!("{}-{}", TARGET.os_slug, current_arch()));
+    std::fs::create_dir_all(&dist)?;
+    let name = format!("jellium-desktop-{number}-{profile}");
     let out = dist.join(format!("{name}.{}", TARGET.ext));
-    let _ = std::fs::remove_file(&out);
-    write_archive(&prefix, &out)?;
+    let archive = tempfile::NamedTempFile::new_in(&dist)?;
+    write_archive(&prefix, archive.path())?;
+    archive.persist(&out)?;
     println!("Wrote {}", out.display());
     Ok(())
 }

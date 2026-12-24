@@ -10,7 +10,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `env!` (not std::env::var) so rustc records the dep and re-runs this
     // script when the workspace version bumps.
     println!("cargo:rerun-if-changed=../Cargo.toml");
-    let version = env!("CARGO_PKG_VERSION");
+    println!("cargo:rerun-if-env-changed=JFN_BUILD_VERSION");
+    let version =
+        std::env::var("JFN_BUILD_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
     println!("cargo:rustc-env=JFN_APP_VERSION={version}");
 
     // VERSION_FULL = "<VERSION>+<git short hash>[-dirty]", but only for

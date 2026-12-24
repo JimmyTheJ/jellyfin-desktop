@@ -5,6 +5,7 @@ use std::process::Command;
 pub fn run(args: &BuildArgs) -> Result<()> {
     let out = std::path::absolute(&args.out)?;
     std::fs::create_dir_all(&out)?;
+    let number = version::resolve(true)?;
 
     let cef_info = match &args.cef_path {
         Some(dir) => cef::explicit(dir)?,
@@ -24,11 +25,13 @@ pub fn run(args: &BuildArgs) -> Result<()> {
     let manifest = paths::workspace_manifest();
     let mut cmd = Command::new("cargo");
     cmd.arg("build")
-        .arg("--release")
         .arg("--bin")
         .arg("jellium-desktop")
         .arg("--manifest-path")
         .arg(&manifest);
+    if !args.debug {
+        cmd.arg("--release");
+    }
     if args.no_kde_palette {
         cmd.arg("--no-default-features");
     }
@@ -46,12 +49,7 @@ pub fn run(args: &BuildArgs) -> Result<()> {
         cmd.env_remove("CEF_RESOURCES_DIR");
     }
 
-    // Single source of truth for the embedded commit hash. xtask always runs
-    // (never cargo-cached), so it recomputes every build; the build scripts
-    // read these via cargo:rerun-if-env-changed for exact invalidation.
-    let (git_hash, git_dirty) = version::git_info();
-    cmd.env("JFN_GIT_HASH", git_hash.unwrap_or_default());
-    cmd.env("JFN_GIT_DIRTY", if git_dirty { "1" } else { "0" });
+    cmd.env("JFN_BUILD_VERSION", &number);
 
     if let Some(dir) = &args.external_mpv {
         cmd.env("EXTERNAL_MPV_DIR", dir);
@@ -96,11 +94,18 @@ pub fn run(args: &BuildArgs) -> Result<()> {
     } else {
         "jellium-desktop"
     };
-    let bin_src = target_dir.join("release").join(bin_name);
+    let bin_src = target_dir
+        .join(if args.debug { "debug" } else { "release" })
+        .join(bin_name);
     let bin_dst = out.join(bin_name);
+    match std::fs::remove_file(out.join(version::BUILT_VERSION_FILE)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
     xfs::copy_file(&bin_src, &bin_dst)?;
 
     crate::platform::stage_cef(&out, &cef_info)?;
     crate::platform::stage_mpv(&out, &mpv_info, used_external_mpv, &bin_dst)?;
-    Ok(())
+    version::record_build(&out, &number, args.debug)
 }

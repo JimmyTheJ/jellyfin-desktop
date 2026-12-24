@@ -19,7 +19,7 @@ esac
 
 cd /src
 
-cargo xtask build --out /build
+JELLIUM_BUILD_VERSION="$VERSION" cargo xtask build --out /build
 strip /build/*.so /build/jellium-desktop
 
 BUILD=/build
@@ -165,4 +165,4 @@ chmod +x "$APPDIR/AppRun"
 # Package
 ARCH="$ARCH" /opt/tools/appimagetool/AppRun --no-appstream \
     --runtime-file "/opt/tools/runtime-${ARCH}" \
-    "$APPDIR" "/host-output/JelliumDesktop-${VERSION}-${ARCH}.AppImage"
+    "$APPDIR" "/host-output/jellium-desktop-${VERSION}-release.AppImage"

@@ -1,17 +1,14 @@
 name: build-macos
 
 on:
-  workflow_dispatch:
-  pull_request:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      build-number:
+        required: true
+        type: number
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+env:
+  JELLIUM_BUILD_NUMBER: ${{ inputs.build-number }}
 
 jobs:
   build:
@@ -31,10 +28,6 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Determine version
-        id: version
-        run: echo "version=$(dev/tools/version.sh)" >> "$GITHUB_OUTPUT"
-
       - name: Install dependencies
         run: |
           brew install \
@@ -52,7 +45,7 @@ jobs:
 
       - uses: ./.github/actions/setup-cef
         with:
-          platform: ${{ github.workflow }}-${{ matrix.arch }}
+          platform: build-macos-${{ matrix.arch }}
 
       - name: Build app bundle
         run: cargo xtask install --prefix build/output
@@ -60,32 +53,10 @@ jobs:
       - name: Create DMG
         run: |
           brew install create-dmg
-          APP_NAME="Jellium Desktop"
-          VERSION="${{ steps.version.outputs.version }}"
-          ARCH="${{ matrix.arch }}"
-          DMG_NAME="JelliumDesktop-${VERSION}-macos-${ARCH}.dmg"
-          mkdir -p dist
-
-          # create-dmg returns non-zero if icon positioning fails (no icon), ignore that
-          create-dmg \
-            --volname "Jellium Desktop v${VERSION}" \
-            --no-internet-enable \
-            --window-size 500 300 \
-            --icon-size 100 \
-            --icon "${APP_NAME}.app" 125 150 \
-            --app-drop-link 375 150 \
-            "dist/${DMG_NAME}" "build/output/${APP_NAME}.app" || true
-
-          # Verify DMG was created
-          if [ ! -f "dist/${DMG_NAME}" ]; then
-            echo "DMG creation failed"
-            exit 1
-          fi
-          echo "Created: dist/${DMG_NAME}"
-          ls -la "dist/${DMG_NAME}"
+          ./dev/macos/build_dmg.sh
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: macos-${{ matrix.arch }}
-          path: dist/JelliumDesktop-*.dmg
+          path: dist/macos-*/jellium-desktop-*-release.dmg

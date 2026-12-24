@@ -7,20 +7,16 @@ name: build-macos-legacy
 # x86_64 is built here.
 
 on:
-  workflow_dispatch:
-  pull_request:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  workflow_call:
+    inputs:
+      build-number:
+        required: true
+        type: number
 
 env:
+  JELLIUM_BUILD_NUMBER: ${{ inputs.build-number }}
   MACOSX_DEPLOYMENT_TARGET: "12.0"
+  JELLIUM_MACOS_TARGET: macos-12-x86_64
 
 jobs:
   build:
@@ -31,10 +27,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
-
-      - name: Determine version
-        id: version
-        run: echo "version=$(dev/tools/version.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: |
@@ -127,7 +119,7 @@ jobs:
 
       - uses: ./.github/actions/setup-cef
         with:
-          platform: ${{ github.workflow }}
+          platform: build-macos-legacy
 
       - name: Build app bundle
         run: |
@@ -139,28 +131,10 @@ jobs:
       - name: Create DMG
         run: |
           brew install create-dmg
-          APP_NAME="Jellium Desktop"
-          VERSION="${{ steps.version.outputs.version }}"
-          DMG_NAME="JelliumDesktop-${VERSION}-macos-12-x86_64.dmg"
-          mkdir -p dist
-
-          create-dmg \
-            --volname "Jellium Desktop v${VERSION}" \
-            --no-internet-enable \
-            --window-size 500 300 \
-            --icon-size 100 \
-            --icon "${APP_NAME}.app" 125 150 \
-            --app-drop-link 375 150 \
-            "dist/${DMG_NAME}" "build/output/${APP_NAME}.app" || true
-
-          if [ ! -f "dist/${DMG_NAME}" ]; then
-            echo "DMG creation failed"
-            exit 1
-          fi
-          ls -la "dist/${DMG_NAME}"
+          ./dev/macos/build_dmg.sh
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: macos-12-x86_64
-          path: dist/JelliumDesktop-*.dmg
+          path: dist/macos-*/jellium-desktop-*-release.dmg

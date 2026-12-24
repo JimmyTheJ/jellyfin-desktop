@@ -64,7 +64,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // `env!` (not std::env::var) so rustc re-runs this script on a bump.
         println!("cargo:rerun-if-changed=../Cargo.toml");
-        let version = env!("CARGO_PKG_VERSION").to_string();
+        println!("cargo:rerun-if-env-changed=JFN_BUILD_VERSION");
+        let version = std::env::var("JFN_BUILD_VERSION")
+            .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
         let numeric: Vec<&str> = version.split('-').next().unwrap_or("").split('.').collect();
         let mut major: u32 = numeric.first().and_then(|s| s.parse().ok()).unwrap_or(0);
         let mut minor: u32 = numeric.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);

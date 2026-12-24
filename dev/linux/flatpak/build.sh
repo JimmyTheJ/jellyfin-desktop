@@ -4,16 +4,16 @@ set -eu
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 BUILD_OUT="${REPO_ROOT}/build/flatpak"
-DIST_DIR="${REPO_ROOT}/dist"
+ARCH="$(uname -m)"
+DIST_DIR="${REPO_ROOT}/dist/linux-${ARCH}"
 mkdir -p "$BUILD_OUT" "$DIST_DIR"
 cd "$BUILD_OUT"
 
 MANIFEST="${SCRIPT_DIR}/net.nullsum.JelliumDesktop.yml"
 APP_ID="net.nullsum.JelliumDesktop"
-VERSION="$(cargo run --quiet --manifest-path "${REPO_ROOT}/src/xtask/Cargo.toml" -- version)"
+VERSION="$(cargo run --quiet --manifest-path "${REPO_ROOT}/src/xtask/Cargo.toml" -- version --allocate)"
 DATE="$(date -u +%Y-%m-%d)"
-ARCH="$(uname -m)"
-BUNDLE_NAME="JelliumDesktop-${VERSION}-linux-${ARCH}.flatpak"
+BUNDLE_NAME="jellium-desktop-${VERSION}-release.flatpak"
 RUNTIME_VERSION="25.08"
 
 # Check dependencies
@@ -50,6 +50,8 @@ python3 "${SCRIPT_DIR}/generate_metainfo.py" \
     --output "${BUILD_OUT}/generated.metainfo.xml" \
     --version "$VERSION" \
     --date "$DATE"
+
+printf '%s\n' "$VERSION" > "$BUILD_OUT/build-version"
 
 # Build
 echo "Building flatpak..."

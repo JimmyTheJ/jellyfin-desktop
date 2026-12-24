@@ -6,7 +6,7 @@ set -eu
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 IMG="jellium-desktop-appimage:base"
-VERSION="$(cargo run --quiet --manifest-path "${PROJECT_ROOT}/src/xtask/Cargo.toml" -- version)"
+VERSION="$(cargo run --quiet --manifest-path "${PROJECT_ROOT}/src/xtask/Cargo.toml" -- version --allocate)"
 
 if command -v podman >/dev/null 2>&1; then
     cmd=podman
@@ -23,17 +23,18 @@ if [ ! -d "${PROJECT_ROOT}/build/appimage" ]; then
         -t "$IMG" -f "${SCRIPT_DIR}/Dockerfile" "$PROJECT_ROOT"
 fi
 
-mkdir -p "${PROJECT_ROOT}/build/appimage/build" "${PROJECT_ROOT}/dist"
+ARCH="$(uname -m)"
+DIST_DIR="${PROJECT_ROOT}/dist/linux-${ARCH}"
+mkdir -p "${PROJECT_ROOT}/build/appimage/build" "$DIST_DIR"
 
 "$cmd" run --rm \
     -v "${PROJECT_ROOT}:/src" \
     -v "${PROJECT_ROOT}/build/appimage/build:/build" \
-    -v "${PROJECT_ROOT}/dist:/host-output" \
+    -v "${DIST_DIR}:/host-output" \
     -e VERSION="$VERSION" \
     "$IMG" /src/dev/linux/appimage/container-build.sh
 
-ARCH="$(uname -m)"
-BUNDLE="dist/JelliumDesktop-${VERSION}-${ARCH}.AppImage"
+BUNDLE="dist/linux-${ARCH}/jellium-desktop-${VERSION}-release.AppImage"
 LINK="${PROJECT_ROOT}/build/appimage/JelliumDesktop.AppImage"
 ln -sf "../../${BUNDLE}" "$LINK"
 echo "AppImage: ${BUNDLE} (-> ${LINK})"

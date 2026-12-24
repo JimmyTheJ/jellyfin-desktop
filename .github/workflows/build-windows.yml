@@ -1,17 +1,14 @@
 name: build-windows
 
 on:
-  workflow_dispatch:
-  pull_request:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      build-number:
+        required: true
+        type: number
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+env:
+  JELLIUM_BUILD_NUMBER: ${{ inputs.build-number }}
 
 jobs:
   build:
@@ -41,7 +38,7 @@ jobs:
 
       - uses: ./.github/actions/setup-cef
         with:
-          platform: ${{ github.workflow }}-${{ matrix.arch }}
+          platform: build-windows-${{ matrix.arch }}
 
       - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
@@ -90,7 +87,7 @@ jobs:
       - name: Verify packaged Windows executable
         shell: pwsh
         run: |
-          $package = Get-ChildItem dist/JelliumDesktop-*.zip | Select-Object -First 1
+          $package = Get-ChildItem dist/windows-*/jellium-desktop-*-release.zip | Select-Object -First 1
           $destination = Join-Path $env:RUNNER_TEMP 'jellium-package'
           Expand-Archive -LiteralPath $package.FullName -DestinationPath $destination
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
@@ -108,4 +105,4 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: windows-${{ matrix.arch }}
-          path: dist/JelliumDesktop-*.zip
+          path: dist/windows-*/jellium-desktop-*-release.zip

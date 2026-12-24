@@ -1,0 +1,36 @@
+name: build-desktop
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      build-number: ${{ fromJSON(github.run_number) }}
+  linux-appimage:
+    uses: ./.github/workflows/build-linux-appimage.yml
+    with:
+      build-number: ${{ fromJSON(github.run_number) }}
+  linux-flatpak:
+    uses: ./.github/workflows/build-linux-flatpak.yml
+    with:
+      build-number: ${{ fromJSON(github.run_number) }}
+  macos:
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      build-number: ${{ fromJSON(github.run_number) }}
+  macos-legacy:
+    uses: ./.github/workflows/build-macos-legacy.yml
+    with:
+      build-number: ${{ fromJSON(github.run_number) }}
