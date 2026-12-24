@@ -87,6 +87,23 @@ jobs:
           set "PATH=%PATH%;%MSYS_BIN%"
           cargo xtask package --external-mpv "%CD%\third_party\mpv-install" --prefix build/install --dist dist
 
+      - name: Verify packaged Windows executable
+        shell: pwsh
+        run: |
+          $package = Get-ChildItem dist/JelliumDesktop-*.zip | Select-Object -First 1
+          $destination = Join-Path $env:RUNNER_TEMP 'jellium-package'
+          Expand-Archive -LiteralPath $package.FullName -DestinationPath $destination
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $process = Start-Process -FilePath (Join-Path $destination 'jellium-desktop.exe') `
+            -ArgumentList '--version' -WorkingDirectory $destination -PassThru
+          if (-not $process.WaitForExit(30000)) {
+              $process.Kill()
+              throw 'The packaged executable did not exit within 30 seconds.'
+          }
+          if ($process.ExitCode -ne 0) {
+              throw ('The packaged executable failed with exit code 0x{0:X8}.' -f $process.ExitCode)
+          }
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:

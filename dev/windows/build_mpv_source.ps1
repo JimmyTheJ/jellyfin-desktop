@@ -100,13 +100,14 @@ function Invoke-Msys2 {
     }
 }
 
-# Install build dependencies
+# Install build dependencies and the curl runtime imported by FFmpeg.
 Invoke-Msys2 @"
 pacman -S --needed --noconfirm \
     $PkgPrefix-cc \
     $PkgPrefix-meson \
     $PkgPrefix-pkgconf \
     $PkgPrefix-ffmpeg \
+    $PkgPrefix-curl \
     $PkgPrefix-libplacebo \
     $PkgPrefix-libass \
     $PkgPrefix-vulkan-headers \
@@ -284,16 +285,19 @@ declare -A seen
 resolve_deps() {
     local dll=`"`$1`"
     local path=`"`$2`"
+    local imports dep
     [ -n `"`${seen[`$dll]}`" ] && return
     seen[`$dll]=1
-    objdump -p `"`$path`" 2>/dev/null | grep 'DLL Name' | awk '{print `$3}' | while read dep; do
+    imports=`$(objdump -p `"`$path`")
+    while IFS= read -r dep; do
         if [ -f `"`$MSYS_BIN/`$dep`" ] && [ -z `"`${seen[`$dep]}`" ]; then
             cp -v `"`$MSYS_BIN/`$dep`" `"`$OUT_DIR/`"
             resolve_deps `"`$dep`" `"`$MSYS_BIN/`$dep`"
         fi
-    done
+    done < <(printf '%s\n' `"`$imports`" | awk '/DLL Name:/ {print `$3}')
 }
 
+set -e
 resolve_deps libmpv-2.dll `"`$OUT_DIR/libmpv-2.dll`"
 "@
 
