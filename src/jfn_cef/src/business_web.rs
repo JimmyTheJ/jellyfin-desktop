@@ -187,9 +187,8 @@ fn parse_normalization_gain_db(d: &serde_json::Map<String, Value>) -> Option<f64
 /// mpv `af` chain matching the Jellyfin server's `AudioCompressionFilter.NightFilter`.
 /// Used when night mode is on and the stream URL was not built with that mode,
 /// so the compressor never ran on the server.
-const LOCAL_NIGHT_AF: &str = "lavfi=[acompressor=threshold=0.125:ratio=4:attack=20:release=250:makeup=2:knee=4:link=average:detection=rms,alimiter=limit=0.89:attack=5:level=0]";
-// The legacy desktop normalization preset also promises dynamic compression.
-// A measured static gain would remove that compression entirely.
+const LOCAL_NIGHT_AF: &str = "lavfi=[acompressor=threshold=0.003:ratio=10:attack=300:release=320:makeup=16.5:knee=4:link=maximum:detection=rms,alimiter=limit=0.14:attack=10:release=120:level=0:latency=1]";
+// Recognize the saved Night option from the Audio Normalization menu.
 const LEGACY_NIGHT_PRESET: &str = "lavfi=[loudnorm=I=-18:TP=-1.5:LRA=11,acompressor=threshold=0.063:ratio=8:attack=200:release=1000:makeup=3.16]";
 
 /// `AudioCompression=Night` on the playback URL means the server already
@@ -206,24 +205,22 @@ fn server_applied_night_mode(url: &str) -> bool {
 
 /// Filter string to write to mpv `af` before loadfile.
 ///
-/// Night mode requested locally, but missing from the URL, replaces the
-/// normalization preset: both write `af`, and the server's night filter is
-/// the processing the user asked for. When the server already applied night
-/// mode, the local normalization preset still runs on the encoded result.
+/// Server-encoded Night audio already has its final gain and peak ceiling.
+/// Both desktop Night controls use the same fallback for unprocessed streams.
 fn audio_filter_for_playback(
     night_requested: bool,
     server_night: bool,
     preset: &str,
     gain_db: Option<f64>,
 ) -> String {
-    if night_requested && !server_night {
+    if server_night {
+        return String::new();
+    }
+    if night_requested || preset == LEGACY_NIGHT_PRESET {
         return LOCAL_NIGHT_AF.to_string();
     }
     if preset.is_empty() {
         return String::new();
-    }
-    if preset == LEGACY_NIGHT_PRESET {
-        return preset.to_string();
     }
     match gain_db {
         Some(g) => format!("volume={g:.3}dB"),
@@ -262,12 +259,10 @@ fn apply_playback_audio(audio: PlaybackAudio) {
         gain_db,
     } = audio;
     let night_requested = jfn_config::audio_compression() == "Night";
-    let local_night = night_requested && !server_night;
-
     let preset = jfn_config::audio_normalization();
     let af = audio_filter_for_playback(night_requested, server_night, &preset, gain_db);
     sync_spdif_for_audio_filter(!af.is_empty());
-    if local_night {
+    if af == LOCAL_NIGHT_AF {
         jfn_logging::log(
             jfn_logging::CATEGORY_CEF,
             jfn_logging::LEVEL_INFO,
@@ -279,10 +274,7 @@ fn apply_playback_audio(audio: PlaybackAudio) {
             jfn_logging::LEVEL_INFO,
             "playerLoad: server encoded night-mode audio compression",
         );
-    }
-    if !local_night
-        && let Some(g) = gain_db.filter(|_| !preset.is_empty() && preset != LEGACY_NIGHT_PRESET)
-    {
+    } else if let Some(g) = gain_db.filter(|_| !af.is_empty()) {
         jfn_logging::log(
             jfn_logging::CATEGORY_CEF,
             jfn_logging::LEVEL_INFO,
@@ -652,11 +644,13 @@ mod tests {
     }
 
     #[test]
-    fn server_night_keeps_static_gain() {
-        assert_eq!(
-            audio_filter_for_playback(true, true, "lavfi=[loudnorm]", Some(1.5)),
-            "volume=1.500dB"
-        );
+    fn server_night_skips_additional_gain_and_compression() {
+        for preset in ["lavfi=[loudnorm]", LEGACY_NIGHT_PRESET] {
+            for gain in [None, Some(1.5)] {
+                assert_eq!(audio_filter_for_playback(true, true, preset, gain), "");
+                assert_eq!(audio_filter_for_playback(false, true, preset, gain), "");
+            }
+        }
     }
 
     #[test]
@@ -672,7 +666,7 @@ mod tests {
     fn night_preset_retains_compression_with_measured_gain() {
         assert_eq!(
             audio_filter_for_playback(false, false, LEGACY_NIGHT_PRESET, Some(1.5)),
-            LEGACY_NIGHT_PRESET
+            LOCAL_NIGHT_AF
         );
     }
 }
