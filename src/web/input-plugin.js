@@ -30,8 +30,12 @@
             this.remoteGetPlayerState = function(player, ...args) {
                 const state = getPlayerState.call(this, player, ...args);
                 const active = player || this.getCurrentPlayer();
-                if (active instanceof window.MpvPlayerBase && active.audioNormalizationMode != null && state.PlayState) {
-                    state.PlayState.AudioNormalizationMode = active.audioNormalizationMode;
+                if (active instanceof window.MpvPlayerBase && state.PlayState) {
+                    state.PlayState.SupportsVolumeAdjustment = true;
+                    state.PlayState.VolumeLevel = Math.round(active.getVolume());
+                    if (active.audioNormalizationMode != null) {
+                        state.PlayState.AudioNormalizationMode = active.audioNormalizationMode;
+                    }
                 }
                 return state;
             };
@@ -44,9 +48,12 @@
             this.detachRemoteCommands();
             this.remoteClient = client;
             const receive = message => {
-                if (this.remoteClient === client && window.ApiClient === client &&
-                    message?.MessageType === 'GeneralCommand' && message.Data?.Name === 'SetAudioNormalizationMode') {
+                if (this.remoteClient !== client || window.ApiClient !== client ||
+                    message?.MessageType !== 'GeneralCommand') return;
+                if (message.Data?.Name === 'SetAudioNormalizationMode') {
                     this.changeRemoteAudioMode(client, message.Data.Arguments?.Mode);
+                } else if (message.Data?.Name === 'AdjustVolume') {
+                    this.adjustRemoteVolume(client, message.Data.Arguments?.Delta);
                 }
             };
             // Reuse the web client's authenticated, reconnecting socket.
@@ -63,6 +70,29 @@
             this.unsubscribeRemote?.();
             this.unsubscribeRemote = null;
             this.remoteClient = null;
+        }
+
+        adjustRemoteVolume(client, value) {
+            const delta = Number(value);
+            if (!Number.isInteger(delta) || !delta || Math.abs(delta) > 100) return;
+            const pm = this.playbackManager;
+            const player = pm.getCurrentPlayer();
+            if (!(player instanceof window.MpvPlayerBase) || !player.currentSrc()) return;
+            const item = pm.getPlayerState(player).NowPlayingItem;
+            if (!item?.Id || item.ServerId !== client.serverId()) return;
+
+            player.setVolume(Math.max(0, Math.min(100, Math.round(player.getVolume()) + delta)));
+
+            // Serialize reports from rapid taps, reading the latest state when ready.
+            this.volumeReport = (this.volumeReport || Promise.resolve()).then(() => {
+                if (this.remoteClient !== client || window.ApiClient !== client ||
+                    pm.getCurrentPlayer() !== player || !player.currentSrc()) return;
+                const report = pm.getPlayerState(player);
+                if (report.NowPlayingItem?.Id !== item.Id) return;
+                return client.reportPlaybackProgress({
+                    ...report.PlayState, ItemId: item.Id, EventName: 'volumechange'
+                });
+            }).catch(error => console.warn('[Media] Remote volume report failed:', error));
         }
 
         changeRemoteAudioMode(client, mode) {

@@ -51,7 +51,7 @@ function fixture({ url = 'http://server/video.mp4', paused = false, settings = {
         for (const [key, value] of Object.entries(replacements)) source = source.replaceAll(key, value);
         vm.runInContext(source, context, { filename: name });
     }
-    const player = new context.MpvPlayerBase({ events, appHost: {}, appSettings: { get: () => 1 } });
+    const player = new context.MpvPlayerBase({ events, appHost: {}, appSettings: { get: () => 1, set() {} } });
     player._currentSrc = url;
     player._paused = paused;
     player.audioNormalizationMode = context.api.player.playbackAudioMode(url);
@@ -106,4 +106,32 @@ test('invalid commands and commands for a different server cannot change audio',
     f.plugin.destroy();
     assert.equal(f.handlers.size, 0);
     assert.equal(f.pm.getPlayerState().PlayState.AudioNormalizationMode, undefined);
+});
+
+test('relative volume uses the active player and reports the resulting volume while paused', async () => {
+    const f = fixture({ paused: true });
+    const adjust = Delta => f.handlers.get('GeneralCommand')({
+        MessageType: 'GeneralCommand', Data: { Name: 'AdjustVolume', Arguments: { Delta } }
+    });
+    f.player.setVolume(39);
+    assert.equal(f.pm.getPlayerState().PlayState.SupportsVolumeAdjustment, true);
+    adjust('3');
+    assert.equal(f.player.getVolume(), 42);
+    adjust('3');
+    await f.plugin.volumeReport;
+    assert.equal(f.calls.at(-1)[1].VolumeLevel, 45);
+    f.player.setVolume(26);
+    adjust('-3');
+    await f.plugin.volumeReport;
+    assert.equal(f.calls.at(-1)[1].VolumeLevel, 23);
+    adjust('-100');
+    assert.equal(f.player.getVolume(), 0);
+    adjust('100');
+    adjust('3');
+    assert.equal(f.player.getVolume(), 100);
+    adjust('-101');
+    adjust('-1.2');
+    f.item.ServerId = 'other';
+    adjust('-3');
+    assert.equal(f.player.getVolume(), 100);
 });
